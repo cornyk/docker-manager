@@ -142,6 +142,10 @@ test('versions, replicas, stacks', () => {
 test('logs: timestamps, levels, matches', () => {
   assert.deepEqual(d.splitLogTime('2026-12-25T09:41:02.123456789Z GET / 200'), { time: '2026-12-25T09:41:02.123456789Z', text: 'GET / 200' });
   assert.deepEqual(d.splitLogTime('no time'), { time: '', text: 'no time' });
+  // docker compose logs --timestamps puts the service first.
+  assert.deepEqual(d.splitLogTime('echo-1  | 2026-12-25T08:49:15.752610988Z ERROR boom'), { time: '2026-12-25T08:49:15.752610988Z', text: 'echo-1  | ERROR boom' });
+  // docker service logs --timestamps puts the time first.
+  assert.deepEqual(d.splitLogTime('2026-12-25T08:49:06.700949460Z lg.1.qyaqk4r985h9@c2a5c6dc57fb    | svc-hi'), { time: '2026-12-25T08:49:06.700949460Z', text: 'lg.1.qyaqk4r985h9@c2a5c6dc57fb    | svc-hi' });
   assert.equal(d.logLevel('2026 ERROR upstream'), 'error');
   assert.equal(d.logLevel('level=warn msg=x'), 'warn');
   assert.equal(d.logLevel('{"level":"info"}'), 'info');

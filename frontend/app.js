@@ -23,8 +23,13 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
 };
+// A quick command that runs longer than this shows how long it has run and
+// can be stopped (removing many images, for one).
+const SLOW_RUN_MS = 2000;
+let runSeq = 0;
+
 const emptyModal = () => ({
-  type: '', title: '', error: '', busy: false,
+  type: '', title: '', error: '', busy: false, running: null,
   form: null, formId: '', ctx: null, values: null, confirmed: false, confirmText: '', // command forms
   spec: null, danger: false, onOk: null, // confirmations
   text: '', rows: null, // results
@@ -65,13 +70,13 @@ document.addEventListener('alpine:init', () => {
     settings: { theme: store.get('dm-theme') || 'auto', language: '' },
     lang: systemLang(), langs: LANGS,
     // Config and connections
-    configPath: '', configError: '', configCreated: false, connections: [],
+    configPath: '', configError: '', configCreated: false, connections: [], clientOS: '',
     conn: '', probe: null, connecting: false, connectError: '', connectHint: '', hostKeyPending: false, status: {}, connSeq: 0,
     // Pages
     nav: NAV, view: 'containers', sub: '', filter: 'all', search: '',
     lists: {}, listErrors: {}, loading: {}, lastRefresh: '',
     autoRefresh: Number(store.get('dm-auto') ?? 5), timer: null, refreshing: false,
-    selected: [], lastClicked: null, menu: '',
+    selected: [], lastClicked: null, menu: '', menuStyle: '', menuRow: null, menuRowKey: '',
     stats: {}, statsProc: '', statsBuf: '',
     stacks: [],
     detail: emptyDetail(), dockHeight: Number(store.get('dm-dock-h')) || 330,
@@ -157,6 +162,7 @@ document.addEventListener('alpine:init', () => {
       try { st = await api.LoadConfig(); } catch (e) { this.configError = errText(e); return; }
       this.configPath = st.configPath;
       this.configCreated = st.created;
+      this.clientOS = st.os || '';
       this.applyState(st);
       if (!this.configError && manual) this.toast(this.t('cfg.reloaded'), 'ok');
     },
@@ -283,6 +289,10 @@ document.addEventListener('alpine:init', () => {
       }
       this.modal = { ...emptyModal(), type: 'conn', conn: { form, oldName: name, missing: [] } };
       if (form.type === 'wsl') this.loadDistros();
+    },
+    // WSL connections exist only on Windows (an existing one stays editable).
+    get connTypes() {
+      return ['ssh', 'local', ...(this.clientOS === 'windows' || this.modal.conn?.form?.type === 'wsl' ? ['wsl'] : [])];
     },
     connType(type) {
       const f = this.modal.conn.form;
@@ -499,9 +509,31 @@ document.addEventListener('alpine:init', () => {
       return all.filter((c) => !c.min || width >= c.min);
     },
     winW: window.innerWidth || 1280,
-    get toolbarActions() { const d = this.viewDef; return d ? (d.actionsFor ? d.actionsFor(this) : d.actions) : []; },
+    get toolbarActions() {
+      const d = this.viewDef;
+      return d ? (d.actionsFor ? d.actionsFor(this) : d.actions).filter((a) => !a.minApi || versionAtLeast(this.probe?.api, a.minApi)) : [];
+    },
     get rowActionList() { const d = this.viewDef; return d ? (d.rowActionsFor ? d.rowActionsFor(this) : d.rowActions) : []; },
     cell(col, r) { return col.html ? col.html(r, this) : escapeHTML(col.fmt ? (col.fmt(r, this) ?? '') : (r[col.k] ?? '')); },
+    // openMenu opens the "more" menu of a row at its button. The menu is
+    // fixed to the window, outside the list: the cells and the scrolling list
+    // would cut it off. It opens upwards when there is more room above.
+    openMenu(key, row, ev) {
+      if (this.menu === key) { this.menu = ''; return; }
+      this.menuRow = row; this.menuRowKey = key;
+      const r = ev.currentTarget.getBoundingClientRect(), h = window.innerHeight;
+      const below = h - r.bottom - 12, above = r.top - 12, right = Math.max(8, (window.innerWidth || r.right) - r.right);
+      this.menuStyle = below >= 240 || below >= above
+        ? `top:${Math.round(r.bottom + 4)}px;bottom:auto;right:${Math.round(right)}px;max-height:${Math.round(below)}px`
+        : `top:auto;bottom:${Math.round(h - r.top + 4)}px;right:${Math.round(right)}px;max-height:${Math.round(above)}px`;
+      this.menu = key;
+    },
+    // The actions that do not fit on the row, the destructive ones last.
+    get menuActions() {
+      const r = this.menuRow;
+      const all = r ? [...this.actionsFor([r], false).slice(3), ...this.actionsFor([r], true)] : [];
+      return [...all.filter((a) => !a.danger), ...all.filter((a) => a.danger)];
+    },
     actionsFor(rows, more) {
       return this.rowActionList.filter((a) => !!a.more === more && this.actionUsable(a, rows));
     },
@@ -510,6 +542,7 @@ document.addEventListener('alpine:init', () => {
       if (rows.length > 1 && !a.bulk) return false;
       if (a.when && !a.when(rows, this)) return false;
       if (a.minCompose && !(this.probe?.composeCmd === 'docker compose' && versionAtLeast(this.probe.compose, a.minCompose))) return false;
+      if (a.minApi && !versionAtLeast(this.probe?.api, a.minApi)) return false;
       return true;
     },
     get selectedRows() { const ids = new Set(this.selected); return this.rowsAll().filter((r) => ids.has(this.rowId(r))); },
@@ -590,6 +623,7 @@ document.addEventListener('alpine:init', () => {
         buildx: !!p.buildx, sub: this.sub, kind: this.sub,
         newSignal: versionAtLeast(p.api, '1.42'), newSave: versionAtLeast(p.client, '28'), newVolumePrune: versionAtLeast(p.api, '1.42'),
         newScale: p.composeCmd === 'docker compose' && versionAtLeast(p.compose, '2.24'),
+        newCommit: versionAtLeast(p.client, '29'), compose: p.composeCmd === 'docker compose' ? p.compose : '',
       };
       if (this.view === 'compose' && rows[0]) {
         base.base = composeBase(this.projectOf(rows[0]));
@@ -604,7 +638,7 @@ document.addEventListener('alpine:init', () => {
       if (a.needsFiles && rows[0] && !rows[0].files?.length) { this.toast(this.t(rows[0].stdin ? 'compose.stdinNoFiles' : 'compose.noFiles'), 'err'); return; }
       const ctx = this.actionCtx(a, rows);
       if (a.form) { this.openForm(a.form, ctx); return; }
-      const spec = { args: a.args(rows, this), mode: a.mode || 'run', fileName: a.fileName ? a.fileName(rows) : '', title: this.t(a.label) };
+      const spec = { args: a.args(rows, this), mode: a.mode || 'run', result: a.result, fileName: a.fileName ? a.fileName(rows) : '', title: this.t(a.label) };
       if (a.confirm) { this.confirmRun(spec, !!a.danger); return; }
       await this.exec(spec);
     },
@@ -665,15 +699,17 @@ document.addEventListener('alpine:init', () => {
       if (this.modal === m) { m.busy = false; if (ok) this.closeModal(); }
     },
     confirmRun(spec, danger) {
-      this.modal = { ...emptyModal(), type: 'confirm', title: spec.title, spec, danger, text: commandLine(spec.args, this.cmdOpts()), onOk: () => this.exec(spec) };
+      this.modal = { ...emptyModal(), type: 'confirm', title: spec.title, spec, danger, text: commandLine(spec.args, this.cmdOpts()), onOk: (m) => this.exec(spec, m) };
     },
     async confirmOk() {
       const m = this.modal;
       if (m.busy) return;
-      m.busy = true;
+      m.busy = true; m.error = '';
       try {
-        await m.onOk();
-        if (this.modal === m) this.closeModal();
+        const ok = await m.onOk(m);
+        // An error stays in the dialog; otherwise it closes.
+        m.busy = false;
+        if (this.modal === m && !(ok === false && m.error)) this.closeModal();
       } catch (e) { m.error = errText(e); m.busy = false; }
     },
     // exec runs a command spec: quick (result or error shown), in an output
@@ -685,7 +721,20 @@ document.addEventListener('alpine:init', () => {
       const mode = (spec.inFile || spec.inDir) && (spec.mode || 'run') === 'run' ? 'stream' : spec.mode || 'run';
       try {
         if (mode === 'run') {
-          const r = await api.Run(conn, spec.args, { stdin: spec.stdin || '', background: false, timeout: 0 });
+          // No time limit: removing many images can take minutes. After a
+          // moment the dialog (or a small window) shows the time and a stop button.
+          const id = 'q' + (++runSeq);
+          let slow = null;
+          const timer = setTimeout(() => { slow = this.showRunning(id, spec, fromModal); }, SLOW_RUN_MS);
+          let r;
+          try {
+            r = await api.Run(conn, spec.args, { stdin: spec.stdin || '', background: false, timeout: -1, id });
+          } finally {
+            clearTimeout(timer);
+            slow?.done();
+          }
+          // The small window closes; results and errors show as usual.
+          if (slow?.own && this.modal === slow.modal) this.modal = emptyModal();
           if (r.code !== 0) {
             const msg = ((r.stderr || r.stdout || '').trim() || this.t('cmd.failed', { code: r.code })) + (r.hint ? '\n\n' + r.hint : '');
             if (fromModal && this.modal === fromModal) { fromModal.error = msg; return false; }
@@ -715,6 +764,22 @@ document.addEventListener('alpine:init', () => {
         return false;
       }
     },
+    // showRunning shows that quick command id still runs: in the dialog that
+    // started it, or in a small window when none is open. It returns
+    // { modal, own, done }.
+    showRunning(id, spec, fromModal) {
+      let m = fromModal && this.modal === fromModal ? fromModal : null, own = false;
+      if (!m && !this.modal.type) {
+        this.modal = { ...emptyModal(), type: 'running', title: spec.title, text: commandLine(spec.args, this.cmdOpts()) };
+        m = this.modal; own = true;
+      }
+      if (!m) return null;
+      const since = Date.now();
+      m.running = { id, secs: Math.round(SLOW_RUN_MS / 1000), stopping: false };
+      const iv = setInterval(() => { if (m.running) m.running.secs = Math.round((Date.now() - since + SLOW_RUN_MS) / 1000); }, 1000);
+      return { modal: m, own, done: () => { clearInterval(iv); m.running = null; } };
+    },
+    stopRun(m) { if (m.running && !m.running.stopping) { m.running.stopping = true; api.StopRun(m.running.id); } },
     showResult(title, text, error) { this.modal = { ...emptyModal(), type: 'result', title, text, error: error ? 'x' : '' }; },
     showRows(title, rows) { this.modal = { ...emptyModal(), type: 'rows', title, rows }; },
 
@@ -864,7 +929,6 @@ document.addEventListener('alpine:init', () => {
             break;
           }
           case 'stackServices': { const out = await run(['stack', 'services', '--format', '{{json .}}', r.Name]); if (mine()) d.data = parseJSON(out); break; }
-          case 'stackConfig': { const out = await run(['stack', 'config', '-c', '-', r.Name]).catch(() => run(['stack', 'services', r.Name])); if (mine()) d.text = out; break; }
           case 'builderInspect': { const out = await run(['buildx', 'inspect', r.name]); if (mine()) d.text = out; break; }
           case 'buildInspect': { const out = await run(['buildx', 'history', 'inspect', r.id]); if (mine()) d.text = out; break; }
         }

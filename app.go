@@ -8,6 +8,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cornyk/docker-manager/internal/config"
@@ -32,6 +33,7 @@ type App struct {
 
 	procMu  sync.Mutex
 	procs   map[string]*proc
+	runs    map[string]context.CancelFunc // quick commands by RunOpts.ID
 	procSeq int
 }
 
@@ -45,8 +47,9 @@ type server struct {
 	run    runner.Runner
 	docker runner.Docker
 	// compose is how to run Compose: nil for "docker compose", or the
-	// standalone docker-compose command. Set by the probe on connecting.
-	compose []string
+	// standalone docker-compose command. Set by the probe on connecting,
+	// which may run again while commands use it.
+	compose atomic.Pointer[[]string]
 
 	ctx    context.Context // ends when the server is closed
 	cancel context.CancelFunc
@@ -103,7 +106,7 @@ func (s *server) close() {
 
 // NewApp creates the application object.
 func NewApp() *App {
-	return &App{ctx: context.Background(), servers: map[string]*server{}, hostKeys: map[string]*tunnel.HostKeyError{}, procs: map[string]*proc{}}
+	return &App{ctx: context.Background(), servers: map[string]*server{}, hostKeys: map[string]*tunnel.HostKeyError{}, procs: map[string]*proc{}, runs: map[string]context.CancelFunc{}}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -155,6 +158,7 @@ func connInfo(c config.Connection) ConnInfo {
 // State is the result of loading the config file.
 type State struct {
 	ConfigPath  string     `json:"configPath"`
+	OS          string     `json:"os"` // of this computer: WSL only on windows
 	Created     bool       `json:"created"`
 	Connections []ConnInfo `json:"connections"`
 	Error       string     `json:"error"`
@@ -167,7 +171,7 @@ type State struct {
 func (a *App) LoadConfig() State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	st := State{Connections: []ConnInfo{}, Kept: []string{}}
+	st := State{Connections: []ConnInfo{}, Kept: []string{}, OS: goruntime.GOOS}
 	// Drop the previous config first: a broken file must not leave stale
 	// connections usable behind an error message.
 	a.cfg = nil

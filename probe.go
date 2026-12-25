@@ -66,7 +66,12 @@ func (a *App) probe(ctx context.Context, s *server) (*Probe, error) {
 	var info, compose, buildx *RunResult
 	wg.Add(3)
 	go func() { defer wg.Done(); info, _ = quick("info", "--format", "{{json .}}") }()
-	go func() { defer wg.Done(); compose, _ = quick("compose", "version", "--short") }()
+	// The plugin itself, not what "compose" runs on s (the standalone
+	// docker-compose when an earlier probe found only that).
+	go func() {
+		defer wg.Done()
+		compose, _ = a.runArgv(ctx, s, s.docker.Argv("compose", "version", "--short"), false)
+	}()
 	go func() { defer wg.Done(); buildx, _ = quick("buildx", "version") }()
 	wg.Wait()
 	if info != nil && info.Code == 0 {
@@ -74,10 +79,11 @@ func (a *App) probe(ctx context.Context, s *server) (*Probe, error) {
 			p.Info = json.RawMessage(js)
 		}
 	}
+	s.compose.Store(nil)
 	if compose != nil && compose.Code == 0 {
 		p.Compose, p.ComposeCmd = strings.TrimSpace(compose.Stdout), "docker compose"
 	} else if r, err := a.runArgv(ctx, s, []string{"docker-compose", "version", "--short"}, true); err == nil && r.Code == 0 {
-		s.compose = []string{"docker-compose"}
+		s.compose.Store(&[]string{"docker-compose"})
 		p.Compose, p.ComposeCmd = strings.TrimPrefix(strings.TrimSpace(r.Stdout), "v"), "docker-compose"
 	} else if s.docker.Sudo {
 		// Is the plugin only in the login user's ~/.docker/cli-plugins?

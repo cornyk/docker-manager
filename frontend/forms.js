@@ -147,7 +147,8 @@ const FORMS = {
       A.opt(args, '-m', v.message);
       A.opt(args, '-a', v.author);
       A.each(args, '-c', v.changes);
-      if (v.noPause) args.push('--pause=false');
+      // Docker 29 replaced --pause (deprecated, ignored when false) with --no-pause.
+      if (v.noPause) args.push(c.newCommit ? '--no-pause' : '--pause=false');
       return [...args, c.id, v.ref.trim()];
     },
   },
@@ -172,7 +173,7 @@ const FORMS = {
     build(v, c) { const args = ['rm']; A.flag(args, '-f', v.force); A.flag(args, '-v', v.removeVolumes); return [...args, ...ids(c)]; },
   },
   pruneContainers: {
-    title: 'form.pruneContainers', mode: 'run', danger: true,
+    title: 'form.pruneContainers', mode: 'stream', danger: true, // shows what was removed and the space reclaimed
     fields: [{ k: 'until', type: 'text', ph: '24h' }, { k: 'filterLabel', type: 'text', ph: 'app=shop' }],
     build(v) {
       const args = ['container', 'prune', '-f'];
@@ -222,7 +223,7 @@ const FORMS = {
     build(v, c) { const args = ['rmi']; A.flag(args, '-f', v.force); A.flag(args, '--no-prune', v.noPrune); return [...args, ...ids(c)]; },
   },
   pruneImages: {
-    title: 'form.pruneImages', mode: 'run', danger: true,
+    title: 'form.pruneImages', mode: 'stream', danger: true, // shows what was removed and the space reclaimed
     fields: [{ k: 'all', type: 'bool' }, { k: 'until', type: 'text', ph: '240h' }],
     build(v) { const args = ['image', 'prune', '-f']; A.flag(args, '-a', v.all); if (v.until) args.push('--filter', 'until=' + v.until.trim()); return args; },
   },
@@ -408,15 +409,26 @@ const FORMS = {
   // ---------- Volumes, networks ----------
   volumeCreate: {
     title: 'form.volumeCreate', mode: 'run',
-    fields: [{ k: 'name', type: 'text' }, { k: 'driver', type: 'text', ph: 'local' }, { k: 'driverOpts', type: 'lines', ph: 'type=nfs\no=addr=10.0.0.5,rw\ndevice=:/exports/data' }, { k: 'labels', type: 'lines' }],
+    fields: [
+      { k: 'name', type: 'text' }, { k: 'driver', type: 'text', ph: 'local' },
+      { k: 'driverOpts', type: 'lines', ph: 'type=nfs\no=addr=10.0.0.5,rw\ndevice=:/exports/data' }, { k: 'labels', type: 'lines' },
+      { k: 'extra', type: 'words', ph: '--scope multi --sharing onewriter', hint: 'h.extra' },
+    ],
     build(v) {
       const args = ['volume', 'create'];
       A.opt(args, '-d', v.driver);
       A.each(args, '-o', v.driverOpts);
-      A.each(args, '-l', v.labels);
+      A.each(args, '--label', v.labels); // volume create has no -l
+      args.push(...A.words(v.extra));
       if (v.name?.trim()) args.push(v.name.trim());
       return args;
     },
+  },
+  volumeUpdate: {
+    // Cluster (CSI) volumes of a swarm.
+    title: 'form.volumeUpdate', mode: 'run',
+    fields: [{ k: 'availability', type: 'select', opts: ['active', 'pause', 'drain'] }],
+    build: (v, c) => ['volume', 'update', '--availability', v.availability, c.id],
   },
   volumeRm: {
     title: 'form.volumeRm', mode: 'run', danger: true,
@@ -424,7 +436,7 @@ const FORMS = {
     build(v, c) { const args = ['volume', 'rm']; A.flag(args, '-f', v.force); return [...args, ...ids(c)]; },
   },
   volumePrune: {
-    title: 'form.volumePrune', mode: 'run', danger: true,
+    title: 'form.volumePrune', mode: 'stream', danger: true, // shows what was removed and the space reclaimed
     fields: [{ k: 'allVolumes', type: 'bool', show: (v, c) => c.newVolumePrune }, { k: 'filterLabel', type: 'text' }],
     build(v) {
       const args = ['volume', 'prune', '-f'];
@@ -477,7 +489,7 @@ const FORMS = {
     build(v, c) { const args = ['network', 'disconnect']; A.flag(args, '-f', v.force); return [...args, c.id, v.container.trim()]; },
   },
   networkPrune: {
-    title: 'form.networkPrune', mode: 'run', danger: true,
+    title: 'form.networkPrune', mode: 'stream', danger: true, // shows what was removed and the space reclaimed
     fields: [{ k: 'until', type: 'text' }],
     build(v) { const args = ['network', 'prune', '-f']; if (v.until) args.push('--filter', 'until=' + v.until.trim()); return args; },
   },
@@ -552,7 +564,9 @@ const FORMS = {
       { k: 'time', type: 'number', show: (v, c) => ['stop', 'restart'].includes(c.verb) },
       { k: 'signal', type: 'select', opts: SIGNALS, show: (v, c) => c.verb === 'kill' },
       { k: 'noCache', type: 'bool', show: (v, c) => c.verb === 'build' },
-      { k: 'ignoreFailures', type: 'bool', show: (v, c) => c.verb === 'pull' || c.verb === 'push' },
+      // Compose 5.7 replaced push --ignore-push-failures with --ignore-missing.
+      { k: 'ignoreFailures', type: 'bool', show: (v, c) => c.verb === 'pull' || (c.verb === 'push' && !versionAtLeast(c.compose, '5.7')) },
+      { k: 'ignoreMissing', type: 'bool', show: (v, c) => c.verb === 'push' && versionAtLeast(c.compose, '5.7') },
       { k: 'removeVolumes', type: 'bool', show: (v, c) => c.verb === 'rm' },
     ],
     build(v, c) {
@@ -562,7 +576,10 @@ const FORMS = {
       if (c.verb === 'kill') A.opt(args, '-s', v.signal);
       if (c.verb === 'build') A.flag(args, '--no-cache', v.noCache);
       if (c.verb === 'pull') A.flag(args, '--ignore-pull-failures', v.ignoreFailures);
-      if (c.verb === 'push') A.flag(args, '--ignore-push-failures', v.ignoreFailures);
+      if (c.verb === 'push') {
+        if (versionAtLeast(c.compose, '5.7')) A.flag(args, '--ignore-missing', v.ignoreMissing);
+        else A.flag(args, '--ignore-push-failures', v.ignoreFailures);
+      }
       if (c.verb === 'rm') A.flag(args, '-v', v.removeVolumes);
       return [...args, ...(v.services || [])];
     },
@@ -637,6 +654,89 @@ const FORMS = {
     title: 'form.composePort', mode: 'run', result: 'text',
     fields: [{ k: 'service', type: 'select', req: true, opts: (c) => c.services || [] }, { k: 'privatePort', type: 'number', req: true, ph: '80' }, { k: 'protocol', type: 'select', opts: ['', 'tcp', 'udp'] }],
     build(v, c) { const args = [...c.base, 'port']; A.opt(args, '--protocol', v.protocol); return [...args, v.service, String(v.privatePort).trim()]; },
+  },
+  composeAttach: {
+    title: 'form.composeAttach', mode: 'tty',
+    fields: [
+      { k: 'service', type: 'select', req: true, opts: (c) => c.services || [] },
+      { k: 'index', type: 'number' },
+      { k: 'noStdin', type: 'bool' },
+      { k: 'detachKeys', type: 'text', ph: 'ctrl-p,ctrl-q' },
+    ],
+    build(v, c) {
+      const args = [...c.base, 'attach'];
+      A.opt(args, '--index', v.index);
+      A.flag(args, '--no-stdin', v.noStdin);
+      A.opt(args, '--detach-keys', v.detachKeys);
+      return [...args, v.service];
+    },
+  },
+  composeCp: {
+    // Between a service container and the server (docker cp in the Files tab
+    // of a container copies to and from this computer).
+    title: 'form.composeCp', mode: 'run',
+    fields: [
+      { k: 'direction', type: 'radio', opts: ['fromService', 'toService'], def: 'fromService' },
+      { k: 'service', type: 'select', req: true, opts: (c) => c.services || [] },
+      { k: 'index', type: 'number' },
+      { k: 'containerPath', type: 'text', req: true, ph: '/etc/nginx/conf.d' },
+      { k: 'serverPath', type: 'text', req: true, ph: '/srv/backup/', hint: 'h.serverPath' },
+      { k: 'archive', type: 'bool' },
+      { k: 'followLink', type: 'bool' },
+    ],
+    build(v, c) {
+      const args = [...c.base, 'cp'];
+      A.opt(args, '--index', v.index);
+      A.flag(args, '-a', v.archive);
+      A.flag(args, '-L', v.followLink);
+      const inside = v.service + ':' + v.containerPath.trim(), outside = v.serverPath.trim();
+      return v.direction === 'toService' ? [...args, outside, inside] : [...args, inside, outside];
+    },
+  },
+  composeCommit: {
+    title: 'form.composeCommit', mode: 'run',
+    fields: [
+      { k: 'service', type: 'select', req: true, opts: (c) => c.services || [] },
+      { k: 'index', type: 'number' },
+      { k: 'ref', type: 'text', req: true, ph: 'myimage:snapshot' },
+      { k: 'message', type: 'text' },
+      { k: 'author', type: 'text' },
+      { k: 'changes', type: 'lines', ph: 'ENV DEBUG=1' },
+      { k: 'noPause', type: 'bool' },
+    ],
+    build(v, c) {
+      const args = [...c.base, 'commit'];
+      A.opt(args, '--index', v.index);
+      A.opt(args, '-m', v.message);
+      A.opt(args, '-a', v.author);
+      A.each(args, '-c', v.changes);
+      if (v.noPause) args.push('--pause=false');
+      return [...args, v.service, v.ref.trim()];
+    },
+  },
+  composeExport: {
+    title: 'form.composeExport', mode: 'download',
+    fields: [{ k: 'service', type: 'select', req: true, opts: (c) => c.services || [] }, { k: 'index', type: 'number' }],
+    build(v, c) {
+      const args = [...c.base, 'export'];
+      A.opt(args, '--index', v.index);
+      return { args: [...args, v.service], fileName: `${c.name}-${v.service}.tar` };
+    },
+  },
+  composeBridge: {
+    title: 'form.composeBridge', mode: 'stream',
+    fields: [
+      { k: 'outputDir', type: 'text', req: true, ph: '/srv/shop/k8s', hint: 'h.serverPath' },
+      { k: 'transformations', type: 'lines', ph: 'docker/compose-bridge-kubernetes' },
+      { k: 'templates', type: 'text', hint: 'h.serverPath' },
+    ],
+    build(v, c) {
+      const args = [...c.base, 'bridge', 'convert', '-o', v.outputDir.trim()];
+      if (versionAtLeast(c.compose, '5.6')) args.push('-y'); // else it does not ask
+      A.each(args, '-t', v.transformations);
+      A.opt(args, '--templates', v.templates);
+      return args;
+    },
   },
 
   // ---------- Swarm ----------
@@ -834,6 +934,22 @@ const FORMS = {
       return v.source === 'paste' ? { args, stdin: v.yaml } : args;
     },
   },
+  stackConfig: {
+    // The merged configuration of compose files, as stack deploy reads them.
+    title: 'form.stackConfig', mode: 'run', result: 'text',
+    fields: [
+      { k: 'source', type: 'radio', opts: ['server', 'paste'], def: 'server' },
+      { k: 'files', type: 'lines', req: true, show: (v) => v.source === 'server', hint: 'h.serverPath' },
+      { k: 'yaml', type: 'textarea', req: true, show: (v) => v.source === 'paste' },
+      { k: 'skipInterpolation', type: 'bool' },
+    ],
+    build(v) {
+      const args = ['stack', 'config'];
+      if (v.source === 'paste') args.push('-c', '-'); else A.each(args, '-c', v.files);
+      A.flag(args, '--skip-interpolation', v.skipInterpolation);
+      return v.source === 'paste' ? { args, stdin: v.yaml } : args;
+    },
+  },
   nodeUpdate: {
     title: 'form.nodeUpdate', mode: 'run',
     fields: [
@@ -993,6 +1109,8 @@ function formDefaults(f, ctx) {
   const v = {};
   for (const fd of f.fields) {
     let d = typeof fd.def === 'function' ? fd.def(ctx) : fd.def;
+    // A select shows its first option when its value is none of them: start there.
+    if (d === undefined && fd.type === 'select') d = (typeof fd.opts === 'function' ? fd.opts(ctx) : fd.opts || [])[0];
     if (d === undefined) d = fd.type === 'bool' ? false : fd.type === 'services' ? [] : '';
     v[fd.k] = d;
   }

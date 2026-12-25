@@ -54,3 +54,19 @@ user `deploy` with passwordless sudo and not in the docker group, user `nosudo`)
   the runc of 29 and `--oom-score-adj 500` on run (they cannot lower the OOM score in
   this nested container setup; real servers are not affected).
 - Compose `ps --format json` is an array before 2.21, one object per line after.
+- Flags change between versions: Docker 29 `commit --no-pause` (not `--pause=false`),
+  Compose 5.7 `push --ignore-missing`, 5.6 `bridge convert -y`; `volume create` has
+  no `-l`. Gate new flags on the probed version and check them against the `--help`
+  of every tested version (Compose releases are in the docker/compose-bin images).
+- Docker 29 hides dangling images from `docker images` unless `-a`.
+- Buildx before 0.12 prints `buildx ls` with one space between header names and
+  indents node lines with spaces only; `buildx history` is experimental before 0.20.
+- Table cells have `overflow: hidden`, and `.workspace`/`.content` are size
+  containers: menus that open from a row must be rendered outside them (fixed to the
+  window, see `openMenu`), or they are cut off.
+- Quick commands the user starts run without a time limit (`RunOpts{Timeout: -1, ID}`,
+  `StopRun`) and hold the connection; only automatic refreshes keep the 60 s limit.
+- `closeModal` does nothing while `modal.busy`: clear it before closing a dialog that
+  ran something.
+- The probe must check the Compose plugin with its own command line: `compose …`
+  runs the standalone docker-compose once a probe found only that.

@@ -447,3 +447,73 @@ func TestUnreachableServer(t *testing.T) {
 		t.Fatalf("%v after %v", err, time.Since(start))
 	}
 }
+
+// A server with the standalone docker-compose only: compose commands run it,
+// also after connecting to the same open server again (the probe must not
+// mistake docker-compose for the plugin then).
+func TestStandaloneCompose(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("docker", `case "$1" in
+  version) echo '{"Client":{"Version":"20.10.24"},"Server":{"Version":"20.10.24","ApiVersion":"1.41","Os":"linux","Arch":"amd64"}}' ;;
+  info) echo '{}' ;;
+  *) echo "docker: '$1' is not a docker command." >&2; exit 1 ;;
+esac
+`)
+	write("docker-compose", `if [ "$1" = version ]; then echo v2.17.3; else printf '[%s]' "$@"; echo; fi
+`)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	a, _ := testApp(t, "connections:\n  - name: here\n    type: local\n    docker: '"+filepath.Join(dir, "docker")+"'\n    sudo: false\n")
+	for i := 0; i < 2; i++ {
+		res, err := a.Connect("here")
+		if err != nil || res.Probe == nil || res.Probe.ComposeCmd != "docker-compose" || res.Probe.Compose != "2.17.3" {
+			t.Fatalf("connect %d: %+v %v", i, res, err)
+		}
+		r, err := a.Run("here", []string{"compose", "-p", "x", "ps"}, RunOpts{})
+		if err != nil || r.Stdout != "[-p][x][ps]\n" || !strings.HasPrefix(r.Cmd, "docker-compose ") {
+			t.Fatalf("run %d: %+v %v", i, r, err)
+		}
+	}
+}
+
+// A quick command the user started has no time limit, keeps the connection
+// busy while it runs and stops with StopRun.
+func TestRunStop(t *testing.T) {
+	a, _, _ := fakeDocker(t)
+	done := make(chan *RunResult, 1)
+	go func() {
+		r, _ := a.Run("here", []string{"slow"}, RunOpts{Timeout: -1, ID: "q1"})
+		done <- r
+	}()
+	for i := 0; i < 250 && a.Running("here") == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := a.Running("here"); n != 1 {
+		t.Fatalf("running: %d", n)
+	}
+	time.Sleep(300 * time.Millisecond)
+	a.StopRun("q1")
+	a.StopRun("unknown") // nothing to stop
+	select {
+	case r := <-done:
+		if r.Code != -1 || !strings.Contains(r.Stdout, "started") || !strings.Contains(r.Stderr, "stopped") {
+			t.Fatalf("%+v", r)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("StopRun did not stop the command")
+	}
+	if n := a.Running("here"); n != 0 {
+		t.Fatalf("still busy: %d", n)
+	}
+	// Automatic refreshes do not hold the connection.
+	if r, _ := a.Run("here", []string{"args", "x"}, RunOpts{Background: true}); r.Code != 0 || a.Running("here") != 0 {
+		t.Fatalf("background: %+v", r)
+	}
+}

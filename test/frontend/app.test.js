@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load, plain, settle } = require('./harness');
+const { load, plain, settle, deferred } = require('./harness');
 
 const PS = [
   { ID: 'a1'.repeat(32), Names: 'shop-api-1', Image: 'shop/api:1.8', State: 'running', Status: 'Up 3 hours', Ports: '0.0.0.0:8081->80/tcp, [::]:8081->80/tcp', Mounts: 'shop-data',
@@ -41,7 +41,7 @@ async function page(extra = {}) {
       return ok('');
     },
     Start: () => 'p' + (++seq),
-    Stop: () => {},
+    Stop: () => {}, StopRun: () => {},
     Write: () => {}, Resize: () => {},
     Running: () => 0,
     Disconnect: () => {},
@@ -180,6 +180,18 @@ test('actions without a form: confirmation shows the command', async () => {
   await ui.confirmOk();
   await settle();
   assert.deepEqual(p.called('Run').at(-2)?.[1] || p.called('Run').at(-1)[1], ['network', 'rm', 'abcdef123456']);
+  // The dialog closes after it ran (it used to stay open, busy).
+  assert.equal(ui.modal.type, '');
+});
+
+test('a failed confirmed command keeps its error in the dialog', async () => {
+  const p = await page({ Run: (conn, args) => (args[0] === 'network' ? { stdout: '', stderr: 'Error: network shop-net has active endpoints', code: 1, cmd: '', ms: 1, hint: '' } : { stdout: '', stderr: '', code: 0, cmd: '', ms: 1, hint: '' }) });
+  const { ui } = p;
+  ui.confirmRun({ args: ['network', 'rm', 'shop-net'], mode: 'run', title: 'rm' }, true);
+  await ui.confirmOk();
+  assert.equal(ui.modal.type, 'confirm');
+  assert.equal(ui.modal.busy, false);
+  assert.match(ui.modal.error, /active endpoints/);
 });
 
 test('output windows collect output and end', async () => {
@@ -359,11 +371,200 @@ test('a file on standard input runs as a stream, also for quick forms', async ()
   assert.equal(o2.stdin, 'server {}');
 });
 
-test('build records need Buildx 0.13', async () => {
+test('build records need Buildx 0.20 (experimental before)', async () => {
   const p = await page();
   const { ui } = p;
   ui.setView('build');
   assert.deepEqual(plain(ui.subs.map((s) => s.k)), ['builders', 'history', 'cache']);
-  ui.probe.buildx = '0.10.4';
+  ui.probe.buildx = '0.19.3';
   assert.deepEqual(plain(ui.subs.map((s) => s.k)), ['builders', 'cache']);
+  ui.probe.buildx = '0.20.1';
+  assert.deepEqual(plain(ui.subs.map((s) => s.k)), ['builders', 'history', 'cache']);
+});
+
+test('buildx ls of old and new Buildx', async () => {
+  const p = await page();
+  const parse = p.run('parseBuilders');
+  // Buildx 0.10 (Docker 20.10): one space between header names, "default *", nodes indented.
+  const old = 'NAME/NODE DRIVER/ENDPOINT STATUS  BUILDKIT PLATFORMS\nctx1                      error            \ndefault * docker                           \n  default default         running 20.10.24 linux/amd64, linux/386\n';
+  assert.deepEqual(plain(parse(old)), [
+    { id: 'ctx1', name: 'ctx1', current: false, driver: '', status: 'error', platforms: '' },
+    { id: 'default', name: 'default', current: true, driver: 'docker', status: 'running', platforms: 'linux/amd64, linux/386' },
+  ]);
+  const cur = 'NAME/NODE     DRIVER/ENDPOINT   STATUS    BUILDKIT   PLATFORMS\ndefault*      docker                                 \n \\_ default    \\_ default       running   v0.35.2    linux/amd64 (+3), linux/386\nctx1                            error                \n';
+  assert.deepEqual(plain(parse(cur)), [
+    { id: 'default', name: 'default', current: true, driver: 'docker', status: 'running', platforms: 'linux/amd64 (+3), linux/386' },
+    { id: 'ctx1', name: 'ctx1', current: false, driver: '', status: 'error', platforms: '' },
+  ]);
+});
+
+test('Docker 29 lists dangling images only with -a', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.setView('images');
+  await settle();
+  assert.deepEqual(p.called('Run').filter((c) => c[1][0] === 'images').at(-1)[1], ['images', '-a', '--no-trunc', '--format', '{{json .}}']);
+  ui.probe.client = '28.5.2';
+  await ui.refresh();
+  await settle();
+  assert.deepEqual(p.called('Run').filter((c) => c[1][0] === 'images').at(-1)[1], ['images', '--no-trunc', '--format', '{{json .}}']);
+});
+
+test('a select starts on its first option, as the browser shows it', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.setView('compose');
+  await settle();
+  await ui.doAction(ui.rowActionList.find((a) => a.id === 'exec'), [ui.rows[0]]);
+  assert.equal(ui.modal.values.service, 'api');
+  assert.deepEqual(plain(ui.formMissing), []);
+  assert.equal(ui.formPreview.text, 'sudo docker compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yaml exec api sh');
+});
+
+test('flags follow the versions on the server', async () => {
+  const p = await page();
+  const { ui } = p;
+  const container = ui.rows.find((r) => r.name === 'backup');
+  // Docker 29 replaced commit --pause with --no-pause.
+  const commit = ui.rowActionList.find((a) => a.id === 'commit');
+  await ui.doAction(commit, [container]);
+  Object.assign(ui.modal.values, { ref: 'snap:1', noPause: true });
+  assert.match(ui.formPreview.text, / commit --no-pause /);
+  ui.probe.client = '28.5.2';
+  await ui.doAction(commit, [container]);
+  Object.assign(ui.modal.values, { ref: 'snap:1', noPause: true });
+  assert.match(ui.formPreview.text, / commit --pause=false /);
+  // Compose 5.7 replaced push --ignore-push-failures with --ignore-missing.
+  ui.setView('compose');
+  await settle();
+  const push = ui.rowActionList.find((a) => a.id === 'push');
+  await ui.doAction(push, [ui.rows[0]]);
+  ui.modal.values.ignoreMissing = true;
+  assert.match(ui.formPreview.text, / push --ignore-missing$/);
+  ui.probe.compose = '5.6.0';
+  await ui.doAction(push, [ui.rows[0]]);
+  ui.modal.values.ignoreFailures = true;
+  assert.match(ui.formPreview.text, / push --ignore-push-failures$/);
+  // Commands that old Compose does not have are not offered.
+  const more = () => plain(ui.actionsFor([ui.rows[0]], true).map((a) => a.id));
+  ui.probe.compose = '5.8.1';
+  for (const id of ['attach', 'cp', 'stats', 'events', 'volumes', 'commit', 'export', 'wait', 'publish', 'bridge']) assert.ok(more().includes(id), id);
+  ui.probe.compose = '2.17.3';
+  for (const id of ['attach', 'stats', 'volumes', 'commit', 'export', 'wait', 'publish', 'bridge', 'watch']) assert.ok(!more().includes(id), id);
+  for (const id of ['cp', 'events']) assert.ok(more().includes(id), id);
+  // stack config needs Docker 23 (API 1.42).
+  ui.probe.info.Swarm = { LocalNodeState: 'active', ControlAvailable: true };
+  ui.setView('stacks');
+  assert.ok(ui.toolbarActions.some((a) => a.id === 'config'));
+  ui.probe.api = '1.41';
+  assert.ok(!ui.toolbarActions.some((a) => a.id === 'config'));
+});
+
+test('new compose commands', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.setView('compose');
+  await settle();
+  const proj = ui.rows[0];
+  const base = 'sudo docker compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yaml';
+  await ui.doAction(ui.rowActionList.find((a) => a.id === 'cp'), [proj]);
+  Object.assign(ui.modal.values, { containerPath: '/etc/nginx', serverPath: '/srv/backup/' });
+  assert.equal(ui.formPreview.text, base + ' cp api:/etc/nginx /srv/backup/');
+  ui.modal.values.direction = 'toService';
+  ui.modal.values.service = 'db';
+  assert.equal(ui.formPreview.text, base + ' cp /srv/backup/ db:/etc/nginx');
+  await ui.doAction(ui.rowActionList.find((a) => a.id === 'export'), [proj]);
+  assert.equal(ui.formPreview.text, base + ' export api  ' + ui.t('form.toFile'));
+  assert.equal(ui.modal.form.mode, 'download');
+  // Results without a form: stats is shown as text, events streams.
+  await ui.doAction(ui.rowActionList.find((a) => a.id === 'stats'), [proj]);
+  await settle();
+  assert.ok(p.called('Run').some((c) => c[1].join(' ') === 'compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yaml stats --no-stream -a'));
+  assert.equal(ui.modal.type, 'result');
+  await ui.doAction(ui.rowActionList.find((a) => a.id === 'events'), [proj]);
+  await settle();
+  assert.deepEqual(p.called('Start').at(-1)[1].slice(-2), ['/srv/shop/compose.yaml', 'events']);
+});
+
+test('the more menu of a row opens at its button, upwards near the bottom', async () => {
+  const p = await page();
+  const { ui } = p;
+  const row = ui.rows.find((r) => r.name === 'shop-api-1');
+  const at = (top) => ({ currentTarget: { getBoundingClientRect: () => ({ top, bottom: top + 26, right: 1270 }) } });
+  ui.openMenu('r1', row, at(143));
+  assert.equal(ui.menu, 'r1');
+  assert.match(ui.menuStyle, /^top:173px;bottom:auto;right:8px;max-height:\d+px$/);
+  const ids = plain(ui.menuActions.map((a) => a.id));
+  for (const id of ['kill', 'exec', 'rename', 'commit', 'export', 'port']) assert.ok(ids.includes(id), id);
+  assert.equal(ids.at(-1), 'rm'); // destructive actions last
+  // Clicking the button again closes it; near the bottom it opens upwards.
+  ui.openMenu('r1', row, at(143));
+  assert.equal(ui.menu, '');
+  ui.openMenu('r1', row, at(700));
+  assert.match(ui.menuStyle, /^top:auto;bottom:104px;/);
+  // An item runs for the row and closes the menu.
+  await ui.doAction(ui.menuActions.find((a) => a.id === 'rename'), [ui.menuRow]);
+  assert.equal(ui.menu, '');
+  assert.equal(ui.modal.formId, 'rename');
+  assert.equal(ui.modal.ctx.id, row.id);
+});
+
+test('quick commands have no time limit; a slow one shows its time and can be stopped', async () => {
+  const slow = deferred();
+  const p = await page({ Run: (conn, args) => (args[0] === 'rmi' ? slow.promise : { stdout: '', stderr: '', code: 0, cmd: '', ms: 1, hint: '' }) });
+  const { ui } = p;
+  ui.setView('images');
+  await settle();
+  // Removing many images from the form: the form shows the time and a stop button.
+  ui.openForm('rmImage', { ids: ['a:1', 'b:2'] });
+  const submit = ui.submitForm(); // first click: shows the command once more
+  await submit;
+  const run = ui.submitForm();
+  await settle();
+  const [, args, opts] = p.called('Run').filter((c) => c[1][0] === 'rmi').at(-1);
+  assert.deepEqual(args, ['rmi', 'a:1', 'b:2']);
+  assert.equal(opts.timeout, -1);
+  assert.ok(opts.id);
+  assert.equal(ui.modal.running, null);
+  await p.advance(2000);
+  assert.equal(ui.modal.type, 'form');
+  assert.equal(ui.modal.running.id, opts.id);
+  await p.advance(3000);
+  assert.equal(ui.modal.running.secs, 5);
+  ui.stopRun(ui.modal);
+  assert.deepEqual(p.called('StopRun').at(-1), [opts.id]);
+  slow.resolve({ stdout: '', stderr: 'stopped', code: -1, cmd: '', ms: 1, hint: '' });
+  await run;
+  await settle();
+  assert.equal(ui.modal.running, null);
+  assert.equal(ui.modal.error, 'stopped');
+});
+
+test('a slow quick command without a dialog gets a small window that closes at the end', async () => {
+  const slow = deferred();
+  const p = await page({ Run: (conn, args) => (args[0] === 'start' ? slow.promise : ok(args[0] === 'ps' ? PS : '')) });
+  const { ui } = p;
+  const row = ui.rows.find((r) => r.name === 'backup');
+  const done = ui.doAction(ui.rowActionList.find((a) => a.id === 'start'), [row]);
+  await settle();
+  await p.advance(2000);
+  assert.equal(ui.modal.type, 'running');
+  assert.equal(ui.modal.text, 'sudo docker start ' + row.id);
+  slow.resolve({ stdout: row.id, stderr: '', code: 0, cmd: '', ms: 1, hint: '' });
+  await done;
+  assert.equal(ui.modal.type, '');
+  assert.ok(ui.toasts.some((x) => x.kind === 'ok'));
+});
+
+test('WSL connections are offered on Windows only', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.clientOS = 'darwin';
+  ui.modal = { conn: { form: { type: 'ssh' } } };
+  assert.deepEqual(plain(ui.connTypes), ['ssh', 'local']);
+  ui.modal.conn.form.type = 'wsl'; // an existing WSL entry stays editable
+  assert.deepEqual(plain(ui.connTypes), ['ssh', 'local', 'wsl']);
+  ui.clientOS = 'windows';
+  ui.modal.conn.form.type = 'ssh';
+  assert.deepEqual(plain(ui.connTypes), ['ssh', 'local', 'wsl']);
 });

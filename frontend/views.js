@@ -9,7 +9,8 @@
 //   actions: [action] (toolbar);  rowActions: [action];  tabs?: [tab names] (detail dock)
 //   needs?: 'swarm' | 'manager' | 'buildx' | 'compose' (shown disabled with a note otherwise)
 // }
-// Action: { id, label, icon, form?, args?(rows, ui), confirm?, danger?, mode?, bulk?, when?(rows, ui) }
+// Action: { id, label, icon, form?, args?(rows, ui), confirm?, danger?, mode?, result?, bulk?, when?(rows, ui),
+//           minCompose?, minApi? (hidden on older versions) }
 
 const J = '{{json .}}';
 
@@ -90,6 +91,7 @@ const VIEWS = {
       { id: 'update', label: 'act.update', icon: 'settings', form: 'update', bulk: true, more: true },
       { id: 'commit', label: 'act.commit', icon: 'image', form: 'commit', when: (rs) => rs.length === 1, more: true },
       { id: 'export', label: 'act.export', icon: 'download', mode: 'download', args: (rs) => ['export', rs[0].id], fileName: (rs) => rs[0].name + '.tar', when: (rs) => rs.length === 1, more: true },
+      { id: 'port', label: 'act.port', icon: 'net', mode: 'run', result: 'text', args: (rs) => ['port', rs[0].id], when: (rs) => rs.length === 1 && rs[0].state === 'running', more: true },
       { id: 'wait', label: 'act.wait', icon: 'clock', form: 'waitContainer', bulk: true, more: true },
       { id: 'rm', label: 'act.rm', icon: 'trash', form: 'rmContainer', danger: true, bulk: true, ctx: (rs) => ({ running: rs.some((r) => r.state === 'running') }) },
     ],
@@ -123,9 +125,17 @@ const VIEWS = {
       { id: 'run', label: 'compose.run', icon: 'terminal', form: 'composeRun', needsFiles: true, more: true },
       { id: 'exec', label: 'compose.exec', icon: 'terminal', form: 'composeExec', more: true },
       { id: 'port', label: 'compose.port', icon: 'net', form: 'composePort', more: true },
+      { id: 'attach', label: 'compose.attach', icon: 'terminal', form: 'composeAttach', more: true, minCompose: '2.24' },
+      { id: 'cp', label: 'compose.cp', icon: 'copy', form: 'composeCp', more: true },
+      { id: 'stats', label: 'compose.stats', icon: 'chart', mode: 'run', result: 'text', args: (rs, ui) => [...composeBase(ui.projectOf(rs[0])), 'stats', '--no-stream', '-a'], more: true, minCompose: '2.24' },
+      { id: 'events', label: 'compose.events', icon: 'clock', mode: 'stream', args: (rs, ui) => [...composeBase(ui.projectOf(rs[0])), 'events'], more: true },
+      { id: 'volumes', label: 'compose.volumes', icon: 'disk', mode: 'run', result: 'text', args: (rs, ui) => [...composeBase(ui.projectOf(rs[0])), 'volumes'], needsFiles: true, more: true, minCompose: '2.39' },
+      { id: 'commit', label: 'compose.commit', icon: 'image', form: 'composeCommit', more: true, minCompose: '2.31' },
+      { id: 'export', label: 'compose.export', icon: 'download', form: 'composeExport', more: true, minCompose: '2.30' },
       { id: 'watch', label: 'compose.watch', icon: 'activity', form: 'composeWatch', needsFiles: true, more: true, minCompose: '2.22' },
-      { id: 'wait', label: 'compose.wait', icon: 'clock', form: 'composeWait', more: true, minCompose: '2.17' },
+      { id: 'wait', label: 'compose.wait', icon: 'clock', form: 'composeWait', more: true, minCompose: '2.20' },
       { id: 'publish', label: 'compose.publish', icon: 'upload', form: 'composePublish', needsFiles: true, more: true, minCompose: '2.34' },
+      { id: 'bridge', label: 'compose.bridge', icon: 'layers', form: 'composeBridge', needsFiles: true, more: true, minCompose: '2.40' },
       { id: 'rm', label: 'compose.rm', icon: 'trash', form: 'composeSimple', ctx: { verb: 'rm' }, danger: true, more: true },
       { id: 'down', label: 'compose.down', icon: 'trash', form: 'composeDown', danger: true },
     ],
@@ -133,7 +143,9 @@ const VIEWS = {
   },
 
   images: {
-    list: () => ['images', '--no-trunc', '--format', J],
+    // Docker 29 hides dangling images unless -a (which before 29 also lists
+    // the intermediate images of the classic builder).
+    list: (ui) => ['images', ...(versionAtLeast(ui.probe?.client, '29') ? ['-a'] : []), '--no-trunc', '--format', J],
     parse: (out) => parseJSON(out).map((r) => {
       // One image can have several tags: each tag is a row, so the row id is the reference.
       const ref = r.Repository !== '<none>' ? (r.Tag !== '<none>' ? `${r.Repository}:${r.Tag}` : `${r.Repository}@${r.Digest}`) : r.ID;
@@ -178,7 +190,7 @@ const VIEWS = {
     needs: 'buildx',
     sub: [
       { k: 'builders', label: 'build.builders' },
-      { k: 'history', label: 'build.history', minBuildx: '0.13' },
+      { k: 'history', label: 'build.history', minBuildx: '0.20' }, // experimental before
       { k: 'cache', label: 'build.cache' },
     ],
     list: (ui) => (ui.sub === 'history' ? ['buildx', 'history', 'ls', '--format', 'json']
@@ -243,7 +255,10 @@ const VIEWS = {
       { id: 'create', label: 'act.volumeCreate', icon: 'plus', form: 'volumeCreate', primary: true },
       { id: 'prune', label: 'act.prune', icon: 'trash', form: 'volumePrune' },
     ],
-    rowActions: [{ id: 'rm', label: 'act.rm', icon: 'trash', form: 'volumeRm', danger: true, bulk: true }],
+    rowActions: [
+      { id: 'update', label: 'act.availability', icon: 'settings', form: 'volumeUpdate', when: (rs) => rs.length === 1 && rs[0].Scope === 'global', minApi: '1.42' },
+      { id: 'rm', label: 'act.rm', icon: 'trash', form: 'volumeRm', danger: true, bulk: true },
+    ],
     tabs: ['inspect'],
   },
 
@@ -306,12 +321,15 @@ const VIEWS = {
       { k: 'services', label: 'col.services', w: '110px', fmt: (r) => r.Services },
       { k: 'orch', label: 'col.orchestrator', w: '130px', fmt: (r) => r.Orchestrator || 'Swarm' },
     ],
-    actions: [{ id: 'deploy', label: 'act.stackDeploy', icon: 'plus', form: 'stackDeploy', primary: true }],
+    actions: [
+      { id: 'deploy', label: 'act.stackDeploy', icon: 'plus', form: 'stackDeploy', primary: true },
+      { id: 'config', label: 'act.stackConfig', icon: 'file', form: 'stackConfig', minApi: '1.42' },
+    ],
     rowActions: [
       { id: 'redeploy', label: 'act.redeploy', icon: 'refresh', form: 'stackDeploy', when: (rs) => rs.length === 1, ctx: (rs) => ({ id: rs[0].Name }) },
       { id: 'rm', label: 'act.rm', icon: 'trash', confirm: true, danger: true, bulk: true, args: (rs) => ['stack', 'rm', ...rs.map((r) => r.Name)] },
     ],
-    tabs: ['stackServices', 'stackTasks', 'stackConfig'],
+    tabs: ['stackServices', 'stackTasks'],
   },
 
   nodes: {
@@ -396,14 +414,18 @@ const VIEWS = {
 //   NAME/NODE     DRIVER/ENDPOINT   STATUS    BUILDKIT   PLATFORMS
 //   default*      docker
 //    \_ default    \_ default       running   v0.12.5    linux/amd64
+// Buildx before 0.12 puts one space between the header names, writes
+// "default *" and indents node lines with spaces only.
 function parseBuilders(out) {
-  const { header, rows } = parseColumns(stripAnsi(out));
+  const text = stripAnsi(out);
+  const { header, rows } = parseColumns(text, true);
+  const lines = String(text || '').split('\n').filter((l) => l.trim() !== '').slice(1);
   const col = (name) => header.findIndex((h) => h.toUpperCase().startsWith(name));
   const iName = col('NAME'), iDriver = col('DRIVER'), iStatus = col('STATUS'), iPlat = col('PLATFORMS');
   const builders = [];
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
     const name = (r[iName] || '').replace(/^\\_\s*/, '').trim();
-    const isNode = /^\s*\\_/.test(r[iName] || '') || (r[iName] || '').startsWith(' ');
+    const isNode = /^\s/.test(lines[i] || '') || /^\\_/.test(r[iName] || '');
     if (!isNode && name) {
       builders.push({ id: name.replace(/\*$/, '').trim(), name: name.replace(/\*$/, '').trim(), current: name.endsWith('*'),
         driver: (r[iDriver] || '').trim(), status: (r[iStatus] || '').trim(), platforms: iPlat >= 0 ? (r[iPlat] || '').trim() : '' });

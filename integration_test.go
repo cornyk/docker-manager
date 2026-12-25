@@ -34,6 +34,22 @@ func (s testServer) runFlags() []string {
 	return nil
 }
 
+// atLeast reports whether version v ("2.29.1", "v5.8.1") is min or newer.
+func atLeast(v, min string) bool {
+	a, b := strings.Split(strings.TrimPrefix(v, "v"), "."), strings.Split(min, ".")
+	for i := range b {
+		x, y := 0, 0
+		if i < len(a) {
+			fmt.Sscanf(a[i], "%d", &x)
+		}
+		fmt.Sscanf(b[i], "%d", &y)
+		if x != y {
+			return x > y
+		}
+	}
+	return true
+}
+
 // testServers returns the servers of DM_TEST_SERVERS ("29=host:22,…").
 func testServers(t *testing.T) []testServer {
 	t.Helper()
@@ -345,7 +361,7 @@ func TestIntegrationCompose(t *testing.T) {
 	for _, s := range servers {
 		t.Run(s.version, func(t *testing.T) {
 			conn := "jump-" + s.version
-			connect(t, a, conn)
+			p := connect(t, a, conn)
 			oom := ""
 			if len(s.runFlags()) > 0 {
 				oom = "    oom_score_adj: 500\n"
@@ -384,6 +400,61 @@ func TestIntegrationCompose(t *testing.T) {
 			if !strings.Contains(ps, `"Service":"web"`) || !strings.Contains(ps, `"Service":"worker"`) {
 				t.Fatalf("compose ps: %s", ps)
 			}
+			// The commands of the project's menu, where this Compose has them.
+			c := func(args ...string) []string { return append([]string{"compose", "-p", "itp", "-f", path}, args...) }
+			dir := path[:strings.LastIndex(path, "/")]
+			mustRun(t, a, conn, c("cp", "web:/etc/hostname", dir+"/hostname")...)
+			if got, err := a.ReadServerFile(conn, dir+"/hostname"); err != nil || strings.TrimSpace(got) == "" {
+				t.Fatalf("cp from the service: %q %v", got, err)
+			}
+			mustRun(t, a, conn, c("cp", path, "web:/tmp/compose.yaml")...)
+			if got := mustRun(t, a, conn, c("exec", "-T", "web", "cat", "/tmp/compose.yaml")...).Stdout; got != yaml {
+				t.Fatalf("cp to the service: %q", got)
+			}
+			ev, err := a.Start(conn, c("events"), StartOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second)
+			mustRun(t, a, conn, c("restart", "-t", "1", "worker")...)
+			for i := 0; i < 50 && !strings.Contains(d.procOutput(ev), "worker"); i++ {
+				time.Sleep(100 * time.Millisecond)
+			}
+			a.Stop(ev)
+			if out := d.procOutput(ev); !strings.Contains(out, "worker") {
+				t.Fatalf("compose events: %q", out)
+			}
+			if atLeast(p.Compose, "2.24") {
+				if out := mustRun(t, a, conn, c("stats", "--no-stream", "-a")...).Stdout; !strings.Contains(out, "itp-web-1") {
+					t.Fatalf("compose stats: %s", out)
+				}
+			}
+			if atLeast(p.Compose, "2.30") {
+				exp := filepath.Join(t.TempDir(), "web.tar")
+				id, _ := a.Start(conn, c("export", "web"), StartOpts{OutFile: exp})
+				waitOK(t, d, id, "compose export")
+				if st, err := os.Stat(exp); err != nil || st.Size() < 1<<20 {
+					t.Fatalf("compose export: %v %v", st, err)
+				}
+			}
+			if atLeast(p.Compose, "2.31") {
+				img := "it-commit:" + strings.ReplaceAll(s.version, ".", "-")
+				mustRun(t, a, conn, c("commit", "-c", "ENV IT=1", "--pause=false", "web", img)...)
+				if out := mustRun(t, a, conn, "image", "inspect", "--format", "{{json .Config.Env}}", img).Stdout; !strings.Contains(out, "IT=1") {
+					t.Fatalf("compose commit: %s", out)
+				}
+				mustRun(t, a, conn, "rmi", img)
+			}
+			if atLeast(p.Compose, "2.39") {
+				mustRun(t, a, conn, c("volumes")...)
+			}
+			// volume create has --label but no -l.
+			vol := "it-vol-" + strings.ReplaceAll(s.version, ".", "-")
+			mustRun(t, a, conn, "volume", "create", "--label", "it=1", vol)
+			if out := mustRun(t, a, conn, "volume", "inspect", "--format", "{{json .Labels}}", vol).Stdout; !strings.Contains(out, `"it":"1"`) {
+				t.Fatalf("volume labels: %s", out)
+			}
+			mustRun(t, a, conn, "volume", "rm", vol)
 			// From standard input (the "paste" source of the form).
 			id, _ = a.Start(conn, []string{"compose", "-p", "itstdin", "-f", "-", "up", "-d"}, StartOpts{InText: yaml})
 			waitOK(t, d, id, "compose up from stdin")
@@ -441,6 +512,15 @@ func TestIntegrationBuildAndFiles(t *testing.T) {
 			a.Run(conn, []string{"rm", "-f", name}, RunOpts{})
 			mustRun(t, a, conn, append(append([]string{"run", "-d", "--name", name}, s.runFlags()...), "alpine:3.24.4", "sleep", "600")...)
 			defer a.Run(conn, []string{"rm", "-f", name}, RunOpts{})
+			// Docker 29 replaced commit --pause=false with --no-pause.
+			noPause := "--pause=false"
+			if atLeast(p.Client, "29") {
+				noPause = "--no-pause"
+			}
+			if r := mustRun(t, a, conn, "commit", noPause, name, name+":snap"); strings.Contains(r.Stderr, "deprecated") {
+				t.Fatalf("commit: %s", r.Stderr)
+			}
+			mustRun(t, a, conn, "rmi", name+":snap")
 			local := filepath.Join(t.TempDir(), "日志 file.txt")
 			os.WriteFile(local, []byte("上传的内容\n"), 0o644)
 			id, err = a.StartUpload(conn, []string{"cp", "-", name + ":/tmp"}, []string{local})
@@ -476,7 +556,7 @@ func TestIntegrationSwarm(t *testing.T) {
 	for _, s := range servers {
 		t.Run(s.version, func(t *testing.T) {
 			conn := "direct-" + s.version
-			connect(t, a, conn)
+			p := connect(t, a, conn)
 			mustRun(t, a, conn, "swarm", "init", "--advertise-addr", "127.0.0.1")
 			defer a.Run(conn, []string{"swarm", "leave", "-f"}, RunOpts{})
 			if out := mustRun(t, a, conn, "swarm", "join-token", "worker").Stdout; !strings.Contains(out, "SWMTKN-") {
@@ -507,6 +587,13 @@ func TestIntegrationSwarm(t *testing.T) {
 			if out := mustRun(t, a, conn, "stack", "services", "--format", "{{json .}}", "itstack").Stdout; !strings.Contains(out, "itstack_app") {
 				t.Fatalf("stack services: %s", out)
 			}
+			// stack config (Docker 23+) shows the merged compose files.
+			if atLeast(p.API, "1.42") {
+				r, _ := a.Run(conn, []string{"stack", "config", "-c", "-"}, RunOpts{Stdin: "version: '3.8'\nservices:\n  app:\n    image: alpine:3.24.4\n"})
+				if r.Code != 0 || !strings.Contains(r.Stdout, "image: alpine:3.24.4") {
+					t.Fatalf("stack config: %+v", r)
+				}
+			}
 			mustRun(t, a, conn, "stack", "rm", "itstack")
 			mustRun(t, a, conn, "service", "rm", "it-svc")
 			// Not a manager after leaving: the hint says so.
@@ -514,6 +601,48 @@ func TestIntegrationSwarm(t *testing.T) {
 			r, _ = a.Run(conn, []string{"service", "ls"}, RunOpts{})
 			if r.Code == 0 || r.Hint == "" {
 				t.Fatalf("service ls without swarm: %+v", r)
+			}
+		})
+	}
+}
+
+// A quick command without a time limit stops with StopRun, on the server too.
+func TestIntegrationStopRun(t *testing.T) {
+	servers := testServers(t)
+	a, _ := testApp(t, testConfig(servers))
+	for _, s := range servers {
+		t.Run(s.version, func(t *testing.T) {
+			conn := "jump-" + s.version
+			connect(t, a, conn)
+			done := make(chan *RunResult, 1)
+			go func() {
+				r, _ := a.Run(conn, []string{"events"}, RunOpts{Timeout: -1, ID: "it-" + s.version})
+				done <- r
+			}()
+			time.Sleep(2 * time.Second)
+			if n := a.Running(conn); n != 1 {
+				t.Fatalf("running: %d", n)
+			}
+			a.StopRun("it-" + s.version)
+			select {
+			case r := <-done:
+				if r.Code != -1 || !strings.Contains(r.Stderr, "stopped") {
+					t.Fatalf("%+v", r)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("not stopped")
+			}
+			// No docker events is left on the server ([d]: pgrep must not find its own command line).
+			args := append(append([]string{"run", "--rm", "--pid", "host"}, s.runFlags()...), "alpine:3.24.4", "pgrep", "-fl", "[d]ocker events")
+			for i := 0; ; i++ {
+				r, _ := a.Run(conn, args, RunOpts{})
+				if r.Code == 1 {
+					break
+				}
+				if i == 10 {
+					t.Fatalf("docker events still runs: %+v", r)
+				}
+				time.Sleep(500 * time.Millisecond)
 			}
 		})
 	}

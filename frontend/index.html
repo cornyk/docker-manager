@@ -221,7 +221,7 @@
                   <button class="btn ghost sm" @click="selected = []" x-text="t('batch.clear')"></button>
                 </div>
 
-                <div class="table-wrap" x-show="!viewNeeds(view)">
+                <div class="table-wrap" x-show="!viewNeeds(view)" @scroll.passive="if (menu === menuRowKey) menu = ''">
                   <table class="grid-table">
                     <colgroup>
                       <col style="width:34px">
@@ -252,12 +252,7 @@
                                   <button class="ibtn" :class="{danger: a.danger}" :title="t(a.label)" @click="doAction(a, [item.row])" x-html="icon(a.icon, 15)"></button>
                                 </template>
                                 <div class="menu-wrap" x-show="actionsFor([item.row], false).length > 3 || actionsFor([item.row], true).length">
-                                  <button class="ibtn" :title="t('act.more')" @click="menu = menu === item.key ? '' : item.key" x-html="icon('more', 15)"></button>
-                                  <div class="menu right" x-show="menu === item.key">
-                                    <template x-for="a in [...actionsFor([item.row], false).slice(3), ...actionsFor([item.row], true)]" :key="a.id">
-                                      <button :class="{danger: a.danger}" @click="doAction(a, [item.row])"><span x-html="icon(a.icon, 14)"></span><span x-text="t(a.label)"></span></button>
-                                    </template>
-                                  </div>
+                                  <button class="ibtn" :class="{on: menu === item.key}" :title="t('act.more')" @click="openMenu(item.key, item.row, $event)" x-html="icon('more', 15)"></button>
                                 </div>
                               </div>
                             </td>
@@ -676,6 +671,7 @@
         <code class="cmd-preview" :class="{bad: !!formPreview.error}"><span class="lbl" x-text="t('form.preview')"></span><span x-text="formPreview.error || formPreview.text"></span></code>
         <p class="note-warn" x-show="modal.confirmText" x-text="modal.confirmText"></p>
         <p class="error-box" x-show="modal.error" x-text="modal.error"></p>
+        <div class="run-slow" x-show="modal.running"><span class="spinner tiny"></span><span x-text="modal.running ? t('run.slow', {n: modal.running.secs}) : ''"></span><span class="grow"></span><button type="button" class="btn danger sm" @click="stopRun(modal)" :disabled="modal.running?.stopping"><span x-html="icon('stop', 14)"></span><span x-text="t('task.stop')"></span></button></div>
         <div class="modal-actions">
           <button type="button" class="btn" @click="closeModal()" :disabled="modal.busy" x-text="t('btn.cancel')"></button>
           <button class="btn" :class="modal.danger ? 'danger solid' : 'primary'" :disabled="modal.busy">
@@ -692,10 +688,22 @@
         <template x-if="modal.spec"><code class="cmd-preview"><span class="lbl" x-text="t('form.willRun')"></span><span x-text="modal.text"></span></code></template>
         <p x-show="!modal.spec" x-text="modal.text"></p>
         <p class="error-box" x-show="modal.error" x-text="modal.error"></p>
+        <div class="run-slow" x-show="modal.running"><span class="spinner tiny"></span><span x-text="modal.running ? t('run.slow', {n: modal.running.secs}) : ''"></span><span class="grow"></span><button type="button" class="btn danger sm" @click="stopRun(modal)" :disabled="modal.running?.stopping"><span x-html="icon('stop', 14)"></span><span x-text="t('task.stop')"></span></button></div>
         <div class="modal-actions">
           <button class="btn" @click="closeModal()" :disabled="modal.busy" x-text="t('btn.cancel')"></button>
           <button class="btn" :class="modal.danger ? 'danger solid' : 'primary'" @click="confirmOk()" :disabled="modal.busy"><span class="spinner tiny" x-show="modal.busy"></span><span x-text="t('btn.ok')"></span></button>
         </div>
+      </div>
+    </template>
+
+    <!-- A quick command that takes long, started without a dialog -->
+    <template x-if="modal.type === 'running'">
+      <div class="modal">
+        <h3><span x-html="icon('activity')"></span><span x-text="modal.title"></span></h3>
+        <code class="cmd-preview"><span x-text="modal.text"></span></code>
+        <div class="run-slow" x-show="modal.running"><span class="spinner tiny"></span><span x-text="modal.running ? t('run.slow', {n: modal.running.secs}) : ''"></span><span class="grow"></span><button type="button" class="btn danger sm" @click="stopRun(modal)" :disabled="modal.running?.stopping"><span x-html="icon('stop', 14)"></span><span x-text="t('task.stop')"></span></button></div>
+        <p class="muted sm" x-text="t('run.background')"></p>
+        <div class="modal-actions"><button class="btn primary" @click="closeModal()" x-text="t('btn.close')"></button></div>
       </div>
     </template>
 
@@ -801,7 +809,7 @@
           <input class="input" :class="{invalid: isMissing('name')}" x-model="modal.conn.form.name">
           <label class="req" x-text="t('field.type')"></label>
           <div class="segmented">
-            <template x-for="ty in ['ssh', 'local', 'wsl']" :key="ty"><button type="button" :class="{on: modal.conn.form.type === ty}" @click="connType(ty)" x-text="t('type.' + ty)"></button></template>
+            <template x-for="ty in connTypes" :key="ty"><button type="button" :class="{on: modal.conn.form.type === ty}" @click="connType(ty)" x-text="t('type.' + ty)"></button></template>
           </div>
 
           <template x-if="modal.conn.form.type === 'ssh'">
@@ -889,6 +897,12 @@
     </template>
   </div>
 
+  <!-- The "more" menu of a row, fixed to the window (see openMenu). -->
+  <div class="menu floating" x-show="menu && menu === menuRowKey" :style="menuStyle" @click.stop>
+    <template x-for="a in menuActions" :key="a.id">
+      <button :class="{danger: a.danger}" @click="doAction(a, [menuRow])"><span x-html="icon(a.icon, 14)"></span><span x-text="t(a.label)"></span></button>
+    </template>
+  </div>
   <div class="toasts">
     <template x-for="tt in toasts" :key="tt.id">
       <div class="toast" :class="tt.kind" @click="dismiss(tt.id)"><span x-html="icon(tt.kind === 'err' ? 'alert' : tt.kind === 'ok' ? 'check' : 'info', 15)"></span><span x-text="tt.text"></span></div>

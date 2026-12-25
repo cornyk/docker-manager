@@ -696,6 +696,10 @@ select.input { padding-right: 8px; }
 .menu.right { right: 0; left: auto; }
 .menu button.danger { color: var(--danger); }
 .menu { min-width: 180px; max-height: 360px; overflow-y: auto; }
+/* Row menus: placed by openMenu, outside the cells that would cut them off. */
+.menu.floating { position: fixed; left: auto; z-index: 45; }
+.run-slow { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 7px 8px 7px 12px; border-radius: 8px; background: var(--bg-soft); font-size: 13px; }
+.ibtn.on { background: var(--bg-hover); color: var(--accent); }
 .menu button { display: flex; align-items: center; gap: 8px; }
 .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }

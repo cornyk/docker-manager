@@ -170,12 +170,14 @@ function statsFrames(buffer) {
 // parseColumns parses a text table whose columns line up with the header
 // (docker top, docker buildx ls before --format). The last column takes the
 // rest of the line.
-function parseColumns(out) {
+function parseColumns(out, words = false) {
   const lines = String(out || '').split('\n').filter((l) => l.trim() !== '');
   if (!lines.length) return { header: [], rows: [] };
   const head = lines[0];
   const starts = [];
-  const re = /\S+(?: \S+)*/g; // header names may contain single spaces
+  // Header names may contain single spaces ("CONTAINER ID"), unless the
+  // caller knows they are single words (then one space separates columns).
+  const re = words ? /\S+/g : /\S+(?: \S+)*/g;
   let m;
   while ((m = re.exec(head))) starts.push(m.index);
   const header = starts.map((s, i) => head.slice(s, starts[i + 1]).trim());
@@ -330,8 +332,9 @@ function versionAtLeast(v, min) {
 // splitLogTime splits "2026-12-25T09:41:02.123456789Z message" (docker logs
 // --timestamps) into the time and the message.
 function splitLogTime(line) {
-  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)) (.*)$/.exec(line);
-  return m ? { time: m[1], text: m[2] } : { time: '', text: line };
+  // docker compose logs puts the service first: "web-1  | 2024-… text".
+  const m = /^(\S+ +\| )?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)) (.*)$/.exec(line);
+  return m ? { time: m[2], text: (m[1] || '') + m[3] } : { time: '', text: line };
 }
 
 // fmtLogTime shows a log timestamp as local date and time.

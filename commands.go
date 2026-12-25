@@ -31,7 +31,11 @@ type RunOpts struct {
 	// but hidden by default. They count as use of the connection, so that an
 	// auto-refreshing page stays connected (see idle.go).
 	Background bool `json:"background"`
-	Timeout    int  `json:"timeout"` // seconds; 0: requestTimeout
+	// Timeout in seconds; 0: requestTimeout; below 0: none (commands the
+	// user started, such as removing many images: the UI can stop them).
+	Timeout int `json:"timeout"`
+	// ID, set by the UI, names the command for StopRun.
+	ID string `json:"id"`
 }
 
 // RunResult is the outcome of a quick command.
@@ -61,8 +65,8 @@ const historySize = 300
 // argv returns the command line for docker args on s, translating
 // "compose ..." for a standalone docker-compose.
 func (s *server) argv(args []string) []string {
-	if len(args) > 0 && args[0] == "compose" && s.compose != nil {
-		d := runner.Docker{Command: s.compose, Sudo: s.docker.Sudo}
+	if c := s.compose.Load(); len(args) > 0 && args[0] == "compose" && c != nil {
+		d := runner.Docker{Command: *c, Sudo: s.docker.Sudo}
 		return d.Argv(args[1:]...)
 	}
 	return s.docker.Argv(args...)
@@ -71,8 +75,8 @@ func (s *server) argv(args []string) []string {
 // display returns the command as shown to the user, secrets masked.
 func (s *server) display(args []string) string {
 	masked := runner.Mask(args)
-	if len(args) > 0 && args[0] == "compose" && s.compose != nil {
-		return runner.Docker{Command: s.compose, Sudo: s.docker.Sudo}.Display(masked[1:]...)
+	if c := s.compose.Load(); len(args) > 0 && args[0] == "compose" && c != nil {
+		return runner.Docker{Command: *c, Sudo: s.docker.Sudo}.Display(masked[1:]...)
 	}
 	return s.docker.Display(masked...)
 }
@@ -150,15 +154,44 @@ func (a *App) Run(name string, args []string, o RunOpts) (*RunResult, error) {
 		return nil, i18n.Errorf("cmd.empty")
 	}
 	a.touch(s)
-	timeout := requestTimeout
-	if o.Timeout > 0 {
-		timeout = time.Duration(o.Timeout) * time.Second
+	var ctx context.Context
+	var cancel context.CancelFunc
+	switch {
+	case o.Timeout < 0:
+		ctx, cancel = context.WithCancel(s.ctx)
+	case o.Timeout > 0:
+		ctx, cancel = context.WithTimeout(s.ctx, time.Duration(o.Timeout)*time.Second)
+	default:
+		ctx, cancel = context.WithTimeout(s.ctx, requestTimeout)
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 	stop := context.AfterFunc(a.ctx, cancel)
 	defer stop()
+	// A command the user started keeps the connection open while it runs.
+	if !o.Background {
+		defer a.hold(s)()
+	}
+	if o.ID != "" {
+		a.procMu.Lock()
+		a.runs[o.ID] = cancel
+		a.procMu.Unlock()
+		defer func() {
+			a.procMu.Lock()
+			delete(a.runs, o.ID)
+			a.procMu.Unlock()
+		}()
+	}
 	return a.run(ctx, s, args, o)
+}
+
+// StopRun stops the quick command started with RunOpts.ID id, if it runs.
+func (a *App) StopRun(id string) {
+	a.procMu.Lock()
+	cancel := a.runs[id]
+	a.procMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // run runs a quick command on s (see Run).
