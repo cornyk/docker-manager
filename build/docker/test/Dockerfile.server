@@ -21,11 +21,7 @@ RUN apk add --no-cache --upgrade openssh-server openssh-client-default sudo bash
       grep -v -e '^PasswordAuthentication' /etc/ssh/sshd_config; } > /tmp/c \
  && mv /tmp/c /etc/ssh/sshd_config \
  && { /usr/sbin/sshd -t 2>/dev/null || sed -i '/^PerSourcePenalties/d' /etc/ssh/sshd_config; } \
- && /usr/sbin/sshd -t \
- && printf '%s\n' '#!/bin/sh' \
-      '[ -f /tmp/key.pub ] && install -o deploy -m 600 /tmp/key.pub /home/deploy/.ssh/authorized_keys' \
-      '/usr/sbin/sshd -e' \
-      'exec dind dockerd --host=unix:///var/run/docker.sock "$@"' > /usr/local/bin/start.sh \
- && chmod +x /usr/local/bin/start.sh
+ && /usr/sbin/sshd -t
+COPY start.sh /usr/local/bin/start.sh
 ENTRYPOINT ["/usr/local/bin/start.sh"]
 CMD []
