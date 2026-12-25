@@ -1,0 +1,369 @@
+// The UI logic of frontend/app.js, forms.js and views.js with a fake backend.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { load, plain, settle } = require('./harness');
+
+const PS = [
+  { ID: 'a1'.repeat(32), Names: 'shop-api-1', Image: 'shop/api:1.8', State: 'running', Status: 'Up 3 hours', Ports: '0.0.0.0:8081->80/tcp, [::]:8081->80/tcp', Mounts: 'shop-data',
+    Labels: 'com.docker.compose.project=shop,com.docker.compose.service=api,com.docker.compose.project.config_files=/srv/shop/compose.yaml,com.docker.compose.project.working_dir=/srv/shop,com.docker.compose.oneoff=False' },
+  { ID: 'b2'.repeat(32), Names: 'shop-db-1', Image: 'mysql:8.4', State: 'running', Status: 'Up 3 hours', Ports: '', Mounts: '',
+    Labels: 'com.docker.compose.project=shop,com.docker.compose.service=db,com.docker.compose.project.config_files=/srv/shop/compose.yaml,com.docker.compose.project.working_dir=/srv/shop' },
+  { ID: 'c3'.repeat(32), Names: 'backup', Image: 'alpine:3.24.4', State: 'exited', Status: 'Exited (1) 2 hours ago', Ports: '', Mounts: '', Labels: '' },
+].map((r) => JSON.stringify(r)).join('\n');
+const IMAGES = [
+  { ID: 'sha256:' + 'f'.repeat(64), Repository: 'alpine', Tag: '3.24.4', Size: '8.4MB', CreatedSince: '7 weeks ago', Digest: '<none>' },
+  { ID: 'sha256:' + 'f'.repeat(64), Repository: 'registry.example.com/alpine', Tag: 'copy', Size: '8.4MB', CreatedSince: '7 weeks ago', Digest: '<none>' },
+  { ID: 'sha256:' + 'e'.repeat(64), Repository: '<none>', Tag: '<none>', Size: '1MB', CreatedSince: '1 day ago', Digest: '<none>' },
+].map((r) => JSON.stringify(r)).join('\n');
+const PROBE = { client: '29.10.2', server: '29.10.2', api: '1.57', compose: '5.8.1', composeCmd: 'docker compose', buildx: '0.39.1', sudo: true, command: 'sudo docker',
+  info: { ContainersRunning: 2, ContainersStopped: 1, Images: 3, NCPU: 8, MemTotal: 32e9, Swarm: { LocalNodeState: 'inactive' } } };
+
+const ok = (stdout = '') => ({ stdout, stderr: '', code: 0, cmd: '', ms: 1, hint: '' });
+
+// page loads the app connected to "prod" with the lists above.
+async function page(extra = {}) {
+  let seq = 0;
+  const backend = {
+    GetSettings: () => ({ theme: 'auto', language: 'en' }),
+    SaveSettings: (s) => s,
+    ApplyLanguage: () => {},
+    LoadConfig: () => ({ configPath: '/cfg/config.yaml', connections: [{ name: 'prod', type: 'ssh', addr: 'deploy@10.0.0.5:22', via: '', sudo: true }, { name: 'wsl', type: 'wsl', addr: 'Ubuntu' }], kept: [] }),
+    Connect: () => ({ probe: structuredClone(PROBE) }),
+    History: () => [],
+    Run: (conn, args) => {
+      const cmd = args.join(' ');
+      if (cmd.startsWith('ps -a')) return ok(PS);
+      if (cmd.startsWith('images')) return ok(IMAGES);
+      if (cmd.startsWith('volume ls')) return ok('{"Name":"shop-data","Driver":"local","Scope":"local","Labels":""}\n{"Name":"old","Driver":"local","Scope":"local","Labels":""}');
+      if (cmd.startsWith('info')) return ok(JSON.stringify(PROBE.info));
+      if (cmd.startsWith('system df')) return ok('{"Type":"Images","TotalCount":"3","Active":"1","Size":"10MB","Reclaimable":"2MB (20%)"}');
+      return ok('');
+    },
+    Start: () => 'p' + (++seq),
+    Stop: () => {},
+    Write: () => {}, Resize: () => {},
+    Running: () => 0,
+    Disconnect: () => {},
+    ...extra,
+  };
+  const p = load({ backend });
+  await p.ui.init();
+  await settle();
+  await p.ui.selectConn('prod');
+  await settle();
+  return p;
+}
+
+test('connecting lists the containers, grouped by Compose project and sorted', async () => {
+  const p = await page();
+  const { ui } = p;
+  assert.equal(ui.probe.server, '29.10.2');
+  const g = plain(ui.grouped.map((x) => x.group ?? x.row.name));
+  assert.deepEqual(g, ['shop', 'shop-api-1', 'shop-db-1', '', 'backup']);
+  assert.deepEqual(plain(ui.rows.find((r) => r.name === 'shop-api-1').ports), ['8081->80/tcp']);
+  assert.equal(ui.stateText(ui.rows.find((r) => r.name === 'backup')), 'Exited (1)');
+  // The stats stream starts while containers run, as a background command.
+  const start = p.called('Start').find((c) => c[1][0] === 'stats');
+  assert.ok(start && start[2].background);
+  // Compose projects come from the labels.
+  ui.setView('compose');
+  await settle();
+  const proj = ui.rows[0];
+  assert.equal(proj.name, 'shop');
+  assert.deepEqual(plain(proj.services), ['api', 'db']);
+  assert.equal(proj.running, 2);
+});
+
+test('images: one row per tag, usage from the containers', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.setView('images');
+  await settle();
+  assert.equal(ui.rows.length, 3);
+  assert.deepEqual(plain(ui.rows.map((r) => r.id)), ['alpine:3.24.4', 'registry.example.com/alpine:copy', 'sha256:' + 'e'.repeat(64)]);
+  ui.filter = 'dangling';
+  assert.equal(ui.rows.length, 1);
+  ui.filter = 'all';
+  ui.setView('volumes');
+  await settle();
+  assert.equal(ui.volumeUsedText(ui.rows.find((r) => r.Name === 'shop-data')), '1 container');
+  assert.equal(ui.volumeUsedText(ui.rows.find((r) => r.Name === 'old')), 'unused');
+});
+
+test('every form builds a command once its required fields are filled', async () => {
+  const p = await page();
+  const { FORMS, formDefaults, missingFields, buildForm, visibleFields } = p.run('({ FORMS, formDefaults, missingFields, buildForm, visibleFields })');
+  const ctx = { id: 'x', ids: ['x', 'y'], name: 'x', base: ['compose', '-p', 'shop'], services: ['api', 'db'], buildx: true, kind: 'secret', verb: 'stop', newScale: true };
+  for (const [id, f] of Object.entries(FORMS)) {
+    const v = formDefaults(f, ctx);
+    for (const fd of visibleFields(f, v, ctx)) {
+      if (!fd.req) continue;
+      if (fd.type === 'services') v[fd.k] = ['api'];
+      else if (fd.type === 'select') v[fd.k] = (typeof fd.opts === 'function' ? fd.opts(ctx) : fd.opts).find((o) => o) || 'x';
+      else if (fd.type === 'number') v[fd.k] = '3';
+      else if (fd.type === 'bool') v[fd.k] = true;
+      else v[fd.k] = v[fd.k] || 'value';
+    }
+    // Forms that change things refuse to run without a change.
+    if (['update', 'swarmUpdate', 'nodeUpdate', 'contextUpdate', 'serviceUpdate'].includes(id)) v[f.fields.find((x) => x.type !== 'bool').k] = 'v';
+    assert.deepEqual(plain(missingFields(f, v, ctx)), [], id);
+    const spec = buildForm(f, v, ctx);
+    assert.ok(Array.isArray(spec.args) && spec.args.length > 0, id);
+    for (const a of spec.args) assert.equal(typeof a, 'string', `${id}: ${JSON.stringify(spec.args)}`);
+    assert.ok(!spec.args.includes(''), `${id} has an empty argument: ${JSON.stringify(spec.args)}`);
+    // Every label is translated.
+    for (const fd of f.fields) assert.notEqual(p.ui.fieldLabel(fd), 'f.' + fd.k, `${id}.${fd.k}`);
+    assert.notEqual(p.ui.t(p.run('formTitle')(f, ctx)), p.run('formTitle')(f, ctx), id);
+  }
+});
+
+test('run form: flags, extra words, interactive runs on a terminal', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.openForm('run', {});
+  Object.assign(ui.modal.values, { image: 'nginx:1.27', name: 'web', ports: '8080:80\n\n 8443:443 ', env: 'A=1', restart: 'always', extra: '--add-host "db:10.0.0.5"', command: 'nginx -g "daemon off;"' });
+  assert.equal(ui.formPreview.text, "sudo docker run -d --name web -p 8080:80 -p 8443:443 -e A=1 --restart always --add-host db:10.0.0.5 nginx:1.27 nginx -g 'daemon off;'");
+  ui.modal.values.extra = '--label "open';
+  assert.match(ui.formPreview.error, /unterminated/);
+  ui.modal.values.extra = '';
+  ui.modal.values.interactive = true;
+  await ui.submitForm();
+  await settle();
+  const [conn, args, opts] = p.called('Start').at(-1);
+  assert.equal(conn, 'prod');
+  assert.deepEqual(args.slice(0, 2), ['run', '-it']);
+  assert.ok(opts.tty && opts.stdin);
+  assert.equal(ui.modal.type, 'task');
+  assert.equal(ui.modal.task.kind, 'tty');
+});
+
+test('destructive forms ask once more; errors stay in the dialog', async () => {
+  let fail = true;
+  const p = await page({
+    Run: (conn, args) => (args[0] === 'rm' ? (fail ? { stdout: '', stderr: 'Error response from daemon: conflict', code: 1, hint: 'Use force' } : ok('x')) : args[0] === 'ps' ? ok(PS) : ok('')),
+  });
+  const { ui } = p;
+  const rows = ui.rows.filter((r) => r.name === 'backup');
+  const rm = ui.rowActionList.find((a) => a.id === 'rm');
+  await ui.doAction(rm, rows);
+  assert.equal(ui.modal.type, 'form');
+  assert.equal(ui.modal.danger, true);
+  await ui.submitForm();
+  assert.ok(ui.modal.confirmed);
+  assert.equal(p.called('Run').filter((c) => c[1][0] === 'rm').length, 0, 'not run before the confirmation');
+  await ui.submitForm();
+  await settle();
+  assert.match(ui.modal.error, /conflict[\s\S]*Use force/);
+  fail = false;
+  await ui.submitForm();
+  await settle();
+  assert.equal(ui.modal.type, '');
+  assert.deepEqual(p.called('Run').filter((c) => c[1][0] === 'rm').at(-1)[1], ['rm', 'c3'.repeat(32)]);
+});
+
+test('actions without a form: confirmation shows the command', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.setView('volumes');
+  await settle();
+  const start = ui.lists.volumes;
+  assert.equal(start.length, 2);
+  ui.setView('networks');
+  await settle();
+  // network rm is confirmed and shows the exact command.
+  ui.lists.networks = [{ ID: 'abcdef1234567890', Name: 'shop-net', id: 'abcdef1234567890', Driver: 'bridge', labels: {} }];
+  const rm = ui.rowActionList.find((a) => a.id === 'rm');
+  await ui.doAction(rm, ui.lists.networks);
+  assert.equal(ui.modal.type, 'confirm');
+  assert.equal(ui.modal.text, 'sudo docker network rm abcdef123456');
+  await ui.confirmOk();
+  await settle();
+  assert.deepEqual(p.called('Run').at(-2)?.[1] || p.called('Run').at(-1)[1], ['network', 'rm', 'abcdef123456']);
+});
+
+test('output windows collect output and end', async () => {
+  const p = await page();
+  const { ui } = p;
+  await ui.exec({ args: ['pull', 'nginx'], mode: 'stream', title: 'Pull' });
+  const task = ui.modal.task;
+  p.emit('proc', { id: task.id, out: 'Pulling\n' });
+  p.emit('proc', { id: task.id, err: 'warn\n' });
+  assert.equal(task.out, 'Pulling\nwarn\n');
+  assert.equal(ui.runningTasks.length, 1);
+  p.emit('proc', { id: task.id, end: true, code: 0 });
+  assert.equal(task.ended, true);
+  assert.equal(ui.runningTasks.length, 0);
+  assert.match(ui.taskStatus(task), /done/);
+  // A failed one shows the hint.
+  await ui.exec({ args: ['pull', 'nope'], mode: 'stream', title: 'Pull' });
+  const t2 = ui.modal.task;
+  p.emit('proc', { id: t2.id, end: true, code: 1, error: '', hint: 'Log in first' });
+  assert.equal(t2.hint, 'Log in first');
+  assert.match(ui.taskStatus(t2), /exit code 1/);
+});
+
+test('download: the save dialog chooses the file; cancelling runs nothing', async () => {
+  let answer = '';
+  const p = await page({ PickSaveFile: () => answer });
+  const { ui } = p;
+  const exp = ui.rowActionList.find((a) => a.id === 'export');
+  const row = ui.rows.find((r) => r.name === 'backup');
+  const before = p.called('Start').length;
+  await ui.doAction(exp, [row]);
+  assert.equal(p.called('Start').length, before);
+  answer = '/tmp/backup.tar';
+  await ui.doAction(exp, [row]);
+  const [, args, opts] = p.called('Start').at(-1);
+  assert.deepEqual(args, ['export', 'c3'.repeat(32)]);
+  assert.equal(opts.outFile, '/tmp/backup.tar');
+  assert.deepEqual(p.called('PickSaveFile').at(-1).slice(1, 2), ['backup.tar']);
+});
+
+test('console: strips docker and sudo, detects interactive commands', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.consoleLine = 'sudo docker ps -a --filter "name=shop api"';
+  assert.equal(ui.consolePreview, "sudo docker ps -a --filter 'name=shop api'");
+  await ui.runConsole();
+  let [, args, opts] = p.called('Start').at(-1);
+  assert.deepEqual(args, ['ps', '-a', '--filter', 'name=shop api']);
+  assert.ok(!opts.tty);
+  ui.consoleLine = 'exec -it shop-api-1 sh';
+  await ui.runConsole();
+  [, args, opts] = p.called('Start').at(-1);
+  assert.ok(opts.tty);
+  ui.consoleLine = 'docker-compose -p shop ps';
+  assert.deepEqual(plain(ui.consoleArgs()), ['compose', '-p', 'shop', 'ps']);
+});
+
+test('history events: last command, background hidden', async () => {
+  const p = await page();
+  const { ui } = p;
+  p.emit('history', { conn: 'prod', entry: { id: 50, cmd: 'sudo docker ps', background: true, running: false, code: 0, ms: 3 } });
+  p.emit('history', { conn: 'prod', entry: { id: 51, cmd: 'sudo docker restart x', background: false, running: true } });
+  p.emit('history', { conn: 'other', entry: { id: 52, cmd: 'elsewhere', background: false } });
+  assert.equal(ui.lastCmd.cmd, 'sudo docker restart x');
+  p.emit('history', { conn: 'prod', entry: { id: 51, cmd: 'sudo docker restart x', background: false, running: false, code: 0, ms: 1200 } });
+  assert.equal(ui.lastCmd.running, false);
+  assert.deepEqual(plain(ui.historyRows.map((h) => h.id)), [51]);
+  ui.showBackground = true;
+  assert.deepEqual(plain(ui.historyRows.map((h) => h.id)), [51, 50]);
+});
+
+test('disconnect asks when commands run; idle close keeps the page', async () => {
+  let running = 2;
+  const p = await page({ Running: () => running });
+  const { ui } = p;
+  await ui.disconnect('prod');
+  assert.equal(ui.modal.type, 'confirm');
+  assert.match(ui.modal.text, /2 commands/);
+  await ui.confirmOk();
+  await settle();
+  assert.equal(p.called('Disconnect').length, 1);
+  assert.equal(ui.probe, null);
+  assert.equal(ui.conn, 'prod');
+  running = 0;
+  await ui.connect();
+  await settle();
+  assert.ok(ui.probe);
+  p.emit('conn:idle', 'prod');
+  assert.equal(ui.probe, null);
+  assert.match(ui.connectError, /idle/);
+});
+
+test('host keys: confirm, then connect again', async () => {
+  let asked = 0;
+  const p = await page({
+    Connect: () => (asked++ === 0 ? { hostKey: { host: 'jump:22', keyType: 'ssh-ed25519', fingerprint: 'SHA256:x' } } : { probe: structuredClone(PROBE) }),
+    TrustHostKey: () => {},
+  });
+  const { ui } = p;
+  assert.equal(ui.modal.type, 'hostkey');
+  assert.ok(ui.hostKeyPending);
+  await ui.trustHostKey();
+  await settle();
+  assert.deepEqual(p.called('TrustHostKey')[0], ['prod', 'SHA256:x']);
+  assert.ok(ui.probe);
+});
+
+test('pages that need Swarm or Buildx explain why', async () => {
+  const p = await page();
+  const { ui } = p;
+  assert.match(ui.viewNeeds('services'), /swarm/i);
+  ui.probe.info.Swarm = { LocalNodeState: 'active', ControlAvailable: false };
+  assert.match(ui.viewNeeds('nodes'), /worker/);
+  ui.probe.info.Swarm.ControlAvailable = true;
+  assert.equal(ui.viewNeeds('nodes'), '');
+  ui.probe.buildx = '';
+  assert.match(ui.viewNeeds('build'), /Buildx/);
+  // A list of a page that cannot be used is not loaded.
+  const before = p.called('Run').length;
+  ui.setView('build');
+  await settle();
+  assert.ok(!p.called('Run').slice(before).some((c) => c[1][0] === 'buildx'));
+});
+
+test('compose actions use the project as it was started', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.setView('compose');
+  await settle();
+  const up = ui.rowActionList.find((a) => a.id === 'up');
+  await ui.doAction(up, [ui.rows[0]]);
+  ui.modal.values.services = ['api'];
+  ui.modal.values.forceRecreate = true;
+  assert.equal(ui.formPreview.text, 'sudo docker compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yaml up -d --force-recreate api');
+  const down = ui.rowActionList.find((a) => a.id === 'down');
+  await ui.doAction(down, [ui.rows[0]]);
+  assert.equal(ui.modal.danger, true);
+  assert.equal(ui.formPreview.text, 'sudo docker compose -p shop --project-directory /srv/shop -f /srv/shop/compose.yaml down');
+});
+
+test('logs: lines with time and level, filter, bounded', async () => {
+  const p = await page();
+  const { ui } = p;
+  const row = ui.rows.find((r) => r.name === 'shop-api-1');
+  ui.openDetail(row, 'logs');
+  await settle();
+  const [, args] = p.called('Start').at(-1);
+  assert.deepEqual(args, ['logs', '--tail', '500', '--timestamps', '-f', row.id]);
+  const id = ui.logs.proc;
+  p.emit('proc', { id, out: '2026-12-25T09:41:02.1Z INFO ok\n2026-12-25T09:41:03.1Z ERROR bad\npart' });
+  p.emit('proc', { id, out: 'ial\n' });
+  assert.deepEqual(plain(ui.logs.lines.map((l) => [l.text, l.level])), [['INFO ok', 'info'], ['ERROR bad', 'error'], ['partial', '']]);
+  ui.logs.query = 'bad';
+  assert.equal(ui.visibleLogs.length, 1);
+  ui.closeDetail();
+  assert.deepEqual(p.called('Stop').at(-1), [id]);
+});
+
+test('a file on standard input runs as a stream, also for quick forms', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.openForm('secretCreate', { kind: 'secret' });
+  Object.assign(ui.modal.values, { name: 'db-pass', source: 'file', file: '/home/me/pass.txt' });
+  ui.modal.confirmed = true;
+  await ui.submitForm();
+  await settle();
+  const [, args, opts] = p.called('Start').at(-1);
+  assert.deepEqual(args, ['secret', 'create', 'db-pass', '-']);
+  assert.equal(opts.inFile, '/home/me/pass.txt');
+  // Pasted content goes through Run with stdin.
+  ui.openForm('secretCreate', { kind: 'config' });
+  Object.assign(ui.modal.values, { name: 'nginx.conf', source: 'paste', content: 'server {}' });
+  await ui.submitForm();
+  await settle();
+  const [, a2, o2] = p.called('Run').at(-1) ? p.called('Run').filter((c) => c[1][0] === 'config').at(-1) : [];
+  assert.deepEqual(a2, ['config', 'create', 'nginx.conf', '-']);
+  assert.equal(o2.stdin, 'server {}');
+});
+
+test('build records need Buildx 0.13', async () => {
+  const p = await page();
+  const { ui } = p;
+  ui.setView('build');
+  assert.deepEqual(plain(ui.subs.map((s) => s.k)), ['builders', 'history', 'cache']);
+  ui.probe.buildx = '0.10.4';
+  assert.deepEqual(plain(ui.subs.map((s) => s.k)), ['builders', 'cache']);
+});

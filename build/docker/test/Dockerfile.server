@@ -1,0 +1,31 @@
+# Docker servers for the tests: Docker in Docker (one image per tested
+# version) with an SSH server. The user "deploy" runs docker through
+# passwordless sudo and is not in the docker group, as on the servers the app
+# is made for; "nosudo" has no sudo rights (for the error messages).
+ARG DOCKER_VERSION=29
+# The runc of Docker 20.10 and 23.0 cannot start containers on recent kernels
+# ("can't get final child's PID from pipe"): those versions get the runc of
+# RUNC_FROM (the runtime under the daemon; the docker CLI and daemon tested
+# stay the original ones).
+ARG RUNC_FROM=docker:${DOCKER_VERSION}-dind
+FROM ${RUNC_FROM} AS runc
+FROM docker:${DOCKER_VERSION}-dind
+COPY --from=runc /usr/local/bin/runc /usr/local/bin/runc
+RUN apk add --no-cache --upgrade openssh-server openssh-client-default sudo bash \
+ && ssh-keygen -A \
+ && adduser -D -s /bin/bash deploy && echo 'deploy:deploy-password' | chpasswd \
+ && adduser -D -s /bin/sh nosudo && echo 'nosudo:nosudo-password' | chpasswd \
+ && echo 'deploy ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy \
+ && install -d -o deploy -g deploy -m 700 /home/deploy/.ssh \
+ && { printf '%s\n' 'PasswordAuthentication yes' 'PermitRootLogin no' 'MaxStartups 100' 'MaxSessions 50' 'PerSourcePenalties no'; \
+      grep -v -e '^PasswordAuthentication' /etc/ssh/sshd_config; } > /tmp/c \
+ && mv /tmp/c /etc/ssh/sshd_config \
+ && { /usr/sbin/sshd -t 2>/dev/null || sed -i '/^PerSourcePenalties/d' /etc/ssh/sshd_config; } \
+ && /usr/sbin/sshd -t \
+ && printf '%s\n' '#!/bin/sh' \
+      '[ -f /tmp/key.pub ] && install -o deploy -m 600 /tmp/key.pub /home/deploy/.ssh/authorized_keys' \
+      '/usr/sbin/sshd -e' \
+      'exec dind dockerd --host=unix:///var/run/docker.sock "$@"' > /usr/local/bin/start.sh \
+ && chmod +x /usr/local/bin/start.sh
+ENTRYPOINT ["/usr/local/bin/start.sh"]
+CMD []

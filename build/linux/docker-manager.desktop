@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Docker Manager
+Name[zh_CN]=Docker 管理器
+Name[zh_TW]=Docker 管理器
+GenericName=Job Queue Manager
+GenericName[zh_CN]=任务队列管理工具
+GenericName[zh_TW]=任務佇列管理工具
+Comment=Manage Docker containers, Compose, images and Swarm
+Comment[zh_CN]=管理 Docker 容器、Compose、镜像和 Swarm
+Comment[zh_TW]=管理 Docker 容器、Compose、映像和 Swarm
+Exec=docker-manager
+Icon=docker-manager
+Terminal=false
+Categories=Development;Network;
+Keywords=docker;container;compose;swarm;image;
+StartupNotify=true
+StartupWMClass=docker-manager
