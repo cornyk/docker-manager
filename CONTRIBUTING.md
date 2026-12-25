@@ -12,7 +12,7 @@ Issues and pull requests may be written in English or Chinese.
 
 ## Development setup
 
-You need Go 1.27+ and the Wails CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2`),
+You need Go 1.27+ and the Wails CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4`),
 or just Docker: `scripts/dev.sh <command>` runs any command in a container with the
 full toolchain.
 

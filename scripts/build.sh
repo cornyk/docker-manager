@@ -19,7 +19,7 @@ mkdir -p "$DIST"
 OS="$(uname -s)"
 FLAGS=(-trimpath -skipbindings -ldflags "-s -w")
 
-wails_local() { command -v wails >/dev/null || { echo "wails not found; install it with: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2" >&2; exit 1; }; wails "$@"; }
+wails_local() { command -v wails >/dev/null || { echo "wails not found; install it with: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4" >&2; exit 1; }; wails "$@"; }
 wails_docker() { "$ROOT/scripts/dev.sh" wails "$@"; }
 in_arm64_image() {
   DM_DEV_IMAGE=dm-dev-arm64:latest DM_DEV_DOCKERFILE="$ROOT/build/docker/Dockerfile.arm64" "$ROOT/scripts/dev.sh" "$@"

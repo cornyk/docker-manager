@@ -9,7 +9,7 @@ RUN apt-get update \
       libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config \
  && rm -rf /var/lib/apt/lists/*
 
-ARG WAILS_VERSION=v2.17.2
+ARG WAILS_VERSION=v2.17.4
 RUN go install github.com/wailsapp/wails/v2/cmd/wails@${WAILS_VERSION}
 
 WORKDIR /src

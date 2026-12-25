@@ -67,7 +67,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install Wails CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
       - name: Build darwin/amd64 and darwin/arm64
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
