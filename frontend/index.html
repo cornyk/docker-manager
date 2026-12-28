@@ -26,7 +26,7 @@
 <div class="app" x-data="dm" x-cloak @keydown.window="onKey($event)" @click.window="menu = ''" :class="{'side-collapsed': sideCollapsed, dragging: !!drag, 'drag-v': drag === 'dock'}">
 
   <!-- ============ Sidebar: connections ============ -->
-  <aside class="sidebar" x-show="!sideCollapsed" x-ref="side" :style="sideWidth ? `width:${sideWidth}px` : ''">
+  <aside class="sidebar" x-show="!sideCollapsed" :style="`width:${paneWidths.side}px`">
     <div class="brand">
       <span class="brand-mark" x-html="icon('box', 18)"></span>
       <span class="brand-name" x-text="t('app.title')"></span>
@@ -78,7 +78,7 @@
         </label>
       </div>
     </div>
-    <div class="resizer right" @mousedown.prevent="startDrag('side', $event)" @dblclick="resetWidth()" :title="t('side.resize')"></div>
+    <div class="resizer right" @mousedown.prevent="startDrag('side', $event)" @dblclick="resetWidth('side')" :title="t('side.resize')"></div>
   </aside>
   <button class="side-expand" x-show="sideCollapsed" @click="toggleSide()" :title="t('side.expand') + ' (Ctrl/⌘ + B)'" x-html="icon('sidebar', 16)"></button>
 
@@ -146,24 +146,27 @@
         </header>
 
         <div class="panes">
-          <nav class="nav">
-            <template x-for="g in nav" :key="g.group">
-              <div>
-                <div class="nav-group" x-text="t(g.group)"></div>
-                <template x-for="v in g.items" :key="v">
-                  <button class="nav-item" :class="{active: view === v, dim: !!viewNeeds(v)}" @click="setView(v)" :title="viewNeeds(v) || t('nav.' + v)">
-                    <span x-html="icon(NAV_ICONS[v], 16)"></span><span class="ellipsis" x-text="t('nav.' + v)"></span><span class="n" x-text="navCount(v)"></span>
-                  </button>
-                </template>
-              </div>
-            </template>
-          </nav>
+          <div class="nav-pane" :style="`width:${paneWidths.nav}px`">
+            <nav class="nav">
+              <template x-for="g in nav" :key="g.group">
+                <div>
+                  <div class="nav-group" x-text="t(g.group)"></div>
+                  <template x-for="v in g.items" :key="v">
+                    <button class="nav-item" :class="{active: view === v, dim: !!viewNeeds(v)}" @click="setView(v)" :title="viewNeeds(v) || t('nav.' + v)">
+                      <span x-html="icon(NAV_ICONS[v], 16)"></span><span class="ellipsis" x-text="t('nav.' + v)"></span><span class="n" x-text="navCount(v)"></span>
+                    </button>
+                  </template>
+                </div>
+              </template>
+            </nav>
+            <div class="resizer right" @mousedown.prevent="startDrag('nav', $event)" @dblclick="resetWidth('nav')" :title="t('side.resize')"></div>
+          </div>
 
           <section class="content">
             <!-- ===== List pages (generic) ===== -->
             <template x-if="viewDef">
               <div class="content">
-                <div class="list-head">
+                <div class="list-head" x-init="$nextTick(() => fitHead($el))">
                   <h2 x-text="t('nav.' + view)"></h2>
                   <template x-if="subs.length > 1">
                     <div class="segmented">

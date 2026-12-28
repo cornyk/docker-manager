@@ -24,3 +24,9 @@
   server's Docker, Compose and Buildx have them (checked against `--help` of every
   tested version).
 - Simplified Chinese, Traditional Chinese and English; light and dark themes.
+- The connection list and the page list can be dragged wider or narrower; the widths
+  are kept, a double-click on the border restores the default, and the list always
+  keeps room (a narrower window takes the extra width back). Toolbar buttons show
+  only icons when their labels do not fit, and move to a second line when even
+  that is too wide; in a narrow list the secondary columns (IDs, drivers, scope…)
+  give way to the name.

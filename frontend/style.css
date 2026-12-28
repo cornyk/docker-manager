@@ -658,7 +658,8 @@ select.input { padding-right: 8px; }
 .contents { display: contents; }
 .wrap { flex-wrap: wrap; }
 .panes { flex: 1; display: flex; min-height: 0; }
-.nav { width: 172px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg-soft); overflow-y: auto; padding: 6px 6px 10px; }
+.nav-pane { position: relative; flex: none; display: flex; min-height: 0; width: 172px; }
+.nav { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg-soft); overflow-y: auto; padding: 6px 6px 10px; }
 .nav-group { font-size: 11px; color: var(--muted); padding: 10px 10px 4px; letter-spacing: .02em; }
 .nav-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px; border: none; border-radius: 7px; background: transparent; color: var(--text-2); cursor: pointer; text-align: left; font-size: 13px; min-width: 0; }
 .nav-item:hover { background: var(--bg-hover); color: var(--text); }
@@ -800,12 +801,20 @@ button.pill { cursor: pointer; font-family: ui-monospace, Menlo, Consolas, monos
 :root[data-theme="dark"] { --term-bg: #0d0e11; }
 .fingerprint { display: flex; flex-direction: column; gap: 2px; }
 .list-head { flex-wrap: nowrap; }
-.list-head .list-search { flex: 0 1 180px; min-width: 90px; width: auto; }
+.list-head .list-search { flex: 0 1 180px; min-width: 108px; width: auto; } /* room for "Search" */
 .list-head .segmented { flex: none; }
 .list-head .auto-refresh select { width: auto; max-width: 92px; }
 @container (max-width: 900px) { .list-head .auto-refresh { display: none; } }
-.sidebar { width: 228px; }
-.nav { width: 172px; }
+/* Buttons keep their width, so that a head that does not fit overflows and
+   fitHead sees it; only the search field gives way. */
+.list-head > .btn, .list-head > .menu-wrap, .list-head > .auto-refresh { flex: none; }
+/* Set by fitHead when the head does not fit on one line. */
+.list-head.snug .auto-refresh { display: none; }
+.list-head.compact .btn .lbl { display: none; }
+.list-head.wrap { flex-wrap: wrap; }
+.list-head.wrap > .grow { flex-basis: 100%; height: 0; } /* the buttons take the second line together */
+/* Pane widths come from paneWidths in app.js, which keeps room for the list. */
+.sidebar { width: 228px; max-width: none; min-width: 0; }
 /* Labels inside display:contents groups are grid items too. */
 .form-grid .contents > label:not(.check-row) { color: var(--text-2); font-size: 12.5px; text-align: right; }
 .form-grid .contents > label:has(+ div) { align-self: start; padding-top: 7px; }

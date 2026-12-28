@@ -50,7 +50,7 @@ const ICON_PATHS = {
   up: 'M12 19V5M6 11l6-6 6 6',
   activity: 'M3 12h4l3-8 4 16 3-8h4',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
-  stop: 'M7 7h10v10H7z',
+  stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
   restart: 'M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4',
   plug: 'M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
@@ -60,7 +60,14 @@ const ICON_PATHS = {
   copy: 'M9 8h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3',
 };
 
+// Solid parts drawn over the outline. A stop button as a bare outlined square
+// reads as a character the font lacks, so it is a filled square in a circle.
+const ICON_FILLS = {
+  stop: 'M9.5 8.5h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z',
+};
+
 function icon(name, size = 16) {
-  const d = ICON_PATHS[name] || ICON_PATHS.more;
-  return `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  const d = ICON_PATHS[name] || ICON_PATHS.more, f = ICON_FILLS[name];
+  const solid = f ? `<path d="${f}" fill="currentColor" stroke="none"/>` : '';
+  return `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/>${solid}</svg>`;
 }

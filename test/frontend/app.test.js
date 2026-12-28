@@ -568,3 +568,116 @@ test('WSL connections are offered on Windows only', async () => {
   ui.modal.conn.form.type = 'ssh';
   assert.deepEqual(plain(ui.connTypes), ['ssh', 'local', 'wsl']);
 });
+
+test('the page list and the connection list can be dragged wider', async () => {
+  const p = await page();
+  const { ui } = p;
+  const html = require('fs').readFileSync(require('path').join(__dirname, '../../frontend/index.html'), 'utf8');
+  assert.match(html, /class="nav-pane"[\s\S]*startDrag\('nav', \$event\)/);
+  const wide = ui.cols.length;
+  ui.startDrag('nav', { button: 0, clientX: 400, clientY: 300 });
+  assert.equal(ui.drag, 'nav');
+  p.fire('mousemove', { buttons: 1, clientX: 460, clientY: 300 });
+  assert.equal(ui.navWidth, 232);
+  p.fire('mousemove', { buttons: 1, clientX: 2000, clientY: 300 });
+  assert.equal(ui.navWidth, 320); // the widest it goes
+  p.fire('mouseup', {});
+  assert.equal(ui.drag, null);
+  assert.equal(p.storage['dm-nav-w'], '320');
+  assert.equal(p.listening('mousemove'), 0);
+  assert.ok(ui.cols.length <= wide); // the list is narrower now
+  ui.resetWidth('nav');
+  assert.equal(ui.navWidth, 0);
+  assert.equal(p.storage['dm-nav-w'], '');
+  // A button released outside the window ends the drag at the next move.
+  ui.startDrag('side', { button: 0, clientX: 228, clientY: 300 });
+  p.fire('mousemove', { buttons: 1, clientX: 100, clientY: 300 });
+  assert.equal(ui.sideWidth, 180); // the narrowest it goes
+  p.fire('mousemove', { buttons: 0, clientX: 300, clientY: 300 });
+  assert.equal(ui.drag, null);
+  assert.equal(ui.sideWidth, 180);
+  assert.equal(p.listening('mousemove'), 0);
+  ui.startDrag('nav', { button: 2, clientX: 0, clientY: 0 }); // only the left button drags
+  assert.equal(ui.drag, null);
+  // The list keeps 560 px: dragging stops there, and a narrower window takes
+  // the page list and then the connection list back to their defaults.
+  ui.winW = 1200; ui.sideWidth = 380; ui.navWidth = 0;
+  ui.startDrag('nav', { button: 0, clientX: 552, clientY: 300 });
+  p.fire('mousemove', { buttons: 1, clientX: 900, clientY: 300 });
+  p.fire('mouseup', {});
+  assert.equal(ui.navWidth, 1200 - 560 - 380);
+  assert.deepEqual(plain(ui.paneWidths), { side: 380, nav: 260 });
+  ui.navWidth = 320;
+  ui.winW = 1160; // 100 too wide: the page list gives it
+  assert.deepEqual(plain(ui.paneWidths), { side: 380, nav: 220 });
+  ui.winW = 1100; // 160: the page list down to its default, then the connection list
+  assert.deepEqual(plain(ui.paneWidths), { side: 368, nav: 172 });
+  ui.winW = 960; // the smallest window: both at their defaults
+  assert.deepEqual(plain(ui.paneWidths), { side: 228, nav: 172 });
+  ui.sideCollapsed = true; // without the connection list there is room again
+  assert.deepEqual(plain(ui.paneWidths), { side: 0, nav: 320 });
+  ui.sideCollapsed = false; ui.winW = 1280; ui.navWidth = 0; ui.sideWidth = 0;
+  assert.deepEqual(plain(ui.paneWidths), { side: 228, nav: 172 });
+});
+
+test('the stop icon is a filled square in a circle, not a bare box', async () => {
+  const p = await page();
+  const svg = p.run("icon('stop', 15)");
+  assert.match(svg, /fill="currentColor"/);
+  assert.match(svg, /a9 9 0/); // the circle
+});
+
+test('a list head that does not fit drops the auto refresh, then the labels, then wraps', async () => {
+  const p = await page();
+  const { ui } = p;
+  const html = require('fs').readFileSync(require('path').join(__dirname, '../../frontend/index.html'), 'utf8');
+  assert.match(html, /class="list-head" x-init="\$nextTick\(\(\) => fitHead\(\$el\)\)"/);
+  // A fake head with 16 px padding: its last button ends at 916 px, 300 px
+  // less with each step; content running into the padding does not fit.
+  const classes = new Set();
+  let observed = 0;
+  p.context.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() { observed++; } };
+  p.context.MutationObserver = class { constructor(fn) { this.fn = fn; } observe() { observed++; } };
+  const child = (right) => ({ getBoundingClientRect: () => ({ right: right() }) });
+  const el = {
+    clientWidth: 0, css: { paddingRight: '16px' },
+    getBoundingClientRect: () => ({ right: el.clientWidth }),
+    children: [child(() => 100), child(() => 916 - 300 * classes.size)],
+    classList: { add: (c) => classes.add(c), remove: (...cs) => cs.forEach((c) => classes.delete(c)) },
+  };
+  el.clientWidth = 932; ui.fitHead(el);
+  assert.deepEqual([...classes], []);
+  assert.equal(observed, 2);
+  el.clientWidth = 931; ui.fitHead(el); // 1 px into the padding
+  assert.deepEqual([...classes], ['snug']);
+  el.clientWidth = 700; ui.fitHead(el);
+  assert.deepEqual([...classes], ['snug']);
+  el.clientWidth = 400; ui.fitHead(el);
+  assert.deepEqual([...classes], ['snug', 'compact']);
+  el.clientWidth = 100; ui.fitHead(el);
+  assert.deepEqual([...classes], ['snug', 'compact', 'wrap']);
+  el.clientWidth = 10; ui.fitHead(el); // nothing more to try
+  assert.deepEqual([...classes], ['snug', 'compact', 'wrap']);
+});
+
+test('every list keeps room for its main column, also at the narrowest', async () => {
+  const p = await page();
+  const { ui } = p;
+  const VIEWS = p.run('VIEWS');
+  // Fixed columns: the check box (34 px) and the row buttons (112 px).
+  const px = (w, width) => (!w ? 0 : w.endsWith('%') ? (parseFloat(w) / 100) * width : parseFloat(w));
+  for (const [view, def] of Object.entries(VIEWS)) {
+    for (const s of def.sub?.length ? def.sub.map((x) => x.k) : ['']) {
+      ui.view = view; ui.sub = s;
+      for (const width of [560, 620, 680, 700, 760, 800, 820, 860, 900, 960, 1000, 1200]) {
+        ui.winW = width + ui.paneWidths.side + ui.paneWidths.nav;
+        const cols = ui.cols;
+        const flex = cols.filter((c) => !c.w);
+        const used = 146 + cols.reduce((n, c) => n + px(c.w, width), 0);
+        const left = width - used;
+        if (flex.length) assert.ok(left / flex.length >= 120, `${view}/${s} at ${width}px: ${Math.round(left)} px for ${flex.map((c) => c.k)}`);
+        else assert.ok(left >= 0, `${view}/${s} at ${width}px: ${Math.round(-left)} px too wide`);
+      }
+    }
+  }
+});

@@ -70,3 +70,17 @@ user `deploy` with passwordless sudo and not in the docker group, user `nosudo`)
   ran something.
 - The probe must check the Compose plugin with its own command line: `compose …`
   runs the standalone docker-compose once a probe found only that.
+- A pane's resizer must not sit inside the pane's own scrolling box (it would scroll
+  away and be clipped): the page list scrolls in `.nav`, its resizer is in `.nav-pane`.
+  Pane widths come from `paneWidths` (app.js), which keeps `MIN_LIST` px for the
+  list; CSS caps like `30vw` cannot see the other pane.
+- List heads have different buttons per page and language: `fitHead` measures and
+  drops the auto refresh, then the labels, and last puts the buttons on a second
+  line. Buttons there must not shrink (`flex: none`), or they get squeezed instead
+  of overflowing; content running into the padding does not show in `scrollWidth`,
+  so it compares the children's edges.
+- Columns without a width share what is left: give secondary columns a `min` (list
+  width) so that the main column keeps room down to the 560 px list; a test checks
+  every page and sub-page at several widths.
+- An outlined square icon looks like a character the font lacks; stop is a filled
+  square in a circle (`ICON_FILLS` in icons.js).

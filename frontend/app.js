@@ -48,6 +48,12 @@ const NAV = [
   { group: 'nav.gSwarm', items: ['services', 'stacks', 'nodes', 'secrets'] },
   { group: 'nav.gSystem', items: ['system', 'events', 'registry', 'contexts', 'console'] },
 ];
+// Pane widths: [min, max, default] in pixels. The list keeps at least
+// MIN_LIST pixels, what the default widths leave in the smallest window.
+const PANE_WIDTH = { side: [180, 380, 228], nav: [150, 320, 172] };
+const MIN_LIST = 560;
+// Steps that make a list head narrower, in order (style.css).
+const HEAD_STAGES = ['snug', 'compact', 'wrap'];
 const NAV_ICONS = {
   containers: 'box', compose: 'stack', images: 'image', build: 'hammer', volumes: 'disk', networks: 'net',
   services: 'hex', stacks: 'layers', nodes: 'node', secrets: 'secret', system: 'info', events: 'activity',
@@ -93,7 +99,7 @@ document.addEventListener('alpine:init', () => {
     // Console
     consoleLine: '', consoleTTY: false,
     // Layout
-    sideCollapsed: store.get('dm-side') === 'collapsed', sideWidth: Number(store.get('dm-side-w')) || 0, drag: null,
+    sideCollapsed: store.get('dm-side') === 'collapsed', sideWidth: Number(store.get('dm-side-w')) || 0, navWidth: Number(store.get('dm-nav-w')) || 0, drag: null,
     modal: emptyModal(), toasts: [], toastSeq: 0,
 
     icon, escapeHTML, markMatches, fmtBytes, fmtLogTime, commandLine, visibleFields, stripAnsi, joinPath, NAV_ICONS, PAGES,
@@ -505,10 +511,22 @@ document.addEventListener('alpine:init', () => {
       const d = this.viewDef;
       if (!d) return [];
       const all = d.colsFor ? d.colsFor(this) : d.cols;
-      const width = this.winW - (this.sideCollapsed ? 0 : this.sideWidth || 228) - 172;
+      const { side, nav } = this.paneWidths, width = this.winW - side - nav;
       return all.filter((c) => !c.min || width >= c.min);
     },
     winW: window.innerWidth || 1280,
+    // paneWidths are the widths the connection list and the page list are shown
+    // at: as dragged, but in a narrower window the page list and then the
+    // connection list give way (down to their defaults) to keep MIN_LIST for
+    // the list.
+    get paneWidths() {
+      let side = this.sideCollapsed ? 0 : this.sideWidth || PANE_WIDTH.side[2], nav = this.navWidth || PANE_WIDTH.nav[2];
+      let over = side + nav + MIN_LIST - this.winW;
+      const give = (w, which) => { const d = Math.min(Math.max(over, 0), Math.max(0, w - PANE_WIDTH[which][2])); over -= d; return w - d; };
+      nav = give(nav, 'nav');
+      if (side) side = give(side, 'side');
+      return { side, nav };
+    },
     get toolbarActions() {
       const d = this.viewDef;
       return d ? (d.actionsFor ? d.actionsFor(this) : d.actions).filter((a) => !a.minApi || versionAtLeast(this.probe?.api, a.minApi)) : [];
@@ -1216,23 +1234,54 @@ document.addEventListener('alpine:init', () => {
 
     // ---------- Layout, modal, toasts ----------
     toggleSide() { this.sideCollapsed = !this.sideCollapsed; store.set('dm-side', this.sideCollapsed ? 'collapsed' : ''); },
+    // startDrag resizes the connection list ('side'), the page list ('nav')
+    // or the detail dock ('dock') while the mouse button is held.
     startDrag(which, ev) {
-      const startX = ev.clientX, startY = ev.clientY;
-      const startW = this.$refs.side?.getBoundingClientRect().width || 240, startH = this.dockHeight;
+      if (ev.button !== 0 || this.drag) return;
+      const startX = ev.clientX, startY = ev.clientY, startH = this.dockHeight, shown = this.paneWidths;
+      const startW = shown[which], other = which === 'side' ? shown.nav : shown.side;
       this.drag = which;
       const move = (e) => {
-        if (which === 'side') this.sideWidth = Math.round(Math.min(380, Math.max(180, startW + e.clientX - startX)));
-        else this.dockHeight = Math.round(Math.min(window.innerHeight - 200, Math.max(150, startH - (e.clientY - startY))));
+        if (!(e.buttons & 1)) return up(); // released outside the window
+        if (which === 'dock') this.dockHeight = Math.round(Math.min(window.innerHeight - 200, Math.max(150, startH - (e.clientY - startY))));
+        else {
+          const [lo, hi] = PANE_WIDTH[which], room = this.winW - MIN_LIST - other;
+          this[which + 'Width'] = Math.round(Math.max(lo, Math.min(hi, room, startW + e.clientX - startX)));
+        }
       };
       const up = () => {
         window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
         this.drag = null;
-        store.set('dm-side-w', this.sideWidth ? String(this.sideWidth) : ''); store.set('dm-dock-h', String(this.dockHeight));
+        store.set('dm-side-w', this.sideWidth ? String(this.sideWidth) : ''); store.set('dm-nav-w', this.navWidth ? String(this.navWidth) : '');
+        store.set('dm-dock-h', String(this.dockHeight));
         this.detail.term?.fit();
       };
       window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
     },
-    resetWidth() { this.sideWidth = 0; store.set('dm-side-w', ''); },
+    resetWidth(which) { this[which + 'Width'] = 0; store.set(`dm-${which}-w`, ''); this.$nextTick(() => this.detail.term?.fit()); },
+    // fitHead keeps a list head on one line: pages have different buttons and
+    // the panes can be dragged wider, so a fixed width cannot tell when they
+    // fit. When they do not, the auto refresh goes first, then the button
+    // labels (the buttons keep their titles); last, the head takes two lines.
+    fitHead(el) {
+      // Content running into the padding does not count in scrollWidth: compare
+      // the right edges of the children with the padding instead.
+      const fits = () => {
+        const end = el.getBoundingClientRect().right - (parseFloat(getComputedStyle(el).paddingRight) || 0);
+        return [...el.children].every((c) => c.getBoundingClientRect().right <= end + 0.5);
+      };
+      const check = () => {
+        el.classList.remove(...HEAD_STAGES);
+        for (const s of HEAD_STAGES) {
+          if (fits()) break;
+          el.classList.add(s);
+        }
+      };
+      check();
+      new ResizeObserver(check).observe(el);
+      // Buttons, counts and languages change the content, not the size.
+      new MutationObserver(check).observe(el, { childList: true, subtree: true, characterData: true });
+    },
     resetDock() { this.dockHeight = 330; store.set('dm-dock-h', '330'); this.$nextTick(() => this.detail.term?.fit()); },
     closeModal() {
       const m = this.modal;

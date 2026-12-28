@@ -71,7 +71,7 @@ const VIEWS = {
       { k: 'ports', label: 'col.ports', w: '17%', mono: true, min: 720, fmt: (r) => r.ports.join(', ') || '—' },
       { k: 'cpu', label: 'col.cpu', w: '62px', min: 760, fmt: (r, ui) => ui.statOf(r, 'CPUPerc') },
       { k: 'mem', label: 'col.mem', w: '84px', mono: true, min: 860, fmt: (r, ui) => ui.memOf(r) },
-      { k: 'uptime', label: 'col.status', w: '96px', min: 1000, fmt: (r) => shortStatus(r.Status) },
+      { k: 'uptime', label: 'col.status', w: '96px', min: 1040, fmt: (r) => shortStatus(r.Status) },
     ],
     actions: [
       { id: 'run', label: 'act.run', icon: 'plus', form: 'run', primary: true },
@@ -105,7 +105,7 @@ const VIEWS = {
     cols: [
       { k: 'name', label: 'col.project', w: '20%', mono: true, fmt: (r) => r.name },
       { k: 'state', label: 'col.state', w: '130px', html: (r, ui) => `<span class="st ${r.running === r.total ? 'run' : r.running ? 'pause' : 'exit'}">${escapeHTML(ui.t('compose.count', { n: r.running, total: r.total }))}</span>` },
-      { k: 'services', label: 'col.services', w: '24%', fmt: (r) => r.services.join(', ') },
+      { k: 'services', label: 'col.services', w: '24%', min: 760, fmt: (r) => r.services.join(', ') },
       { k: 'files', label: 'col.files', mono: true, fmt: (r, ui) => (r.stdin ? ui.t('compose.stdin') : r.files.join(', ') || '—') },
     ],
     actions: [{ id: 'new', label: 'act.composeNew', icon: 'plus', form: 'composeNew', primary: true }],
@@ -161,7 +161,7 @@ const VIEWS = {
     cols: [
       { k: 'repo', label: 'col.repository', mono: true, fmt: (r) => r.Repository },
       { k: 'tag', label: 'col.tag', w: '14%', mono: true, fmt: (r) => r.Tag },
-      { k: 'id', label: 'col.id', w: '120px', mono: true, fmt: (r) => r.ID.replace(/^sha256:/, '').slice(0, 12) },
+      { k: 'id', label: 'col.id', w: '120px', mono: true, min: 760, fmt: (r) => r.ID.replace(/^sha256:/, '').slice(0, 12) },
       { k: 'size', label: 'col.size', w: '90px', fmt: (r) => r.Size },
       { k: 'created', label: 'col.created', w: '120px', min: 900, fmt: (r) => r.CreatedSince },
       { k: 'used', label: 'col.used', w: '96px', fmt: (r, ui) => ui.imageUsedText(r) },
@@ -204,16 +204,16 @@ const VIEWS = {
     colsFor: (ui) => (ui.sub === 'history' ? [
       { k: 'name', label: 'col.name', mono: true, fmt: (r) => r.name || r.Name || r.ref || r.Ref || '' },
       { k: 'status', label: 'col.state', w: '110px', fmt: (r) => r.status || r.Status || '' },
-      { k: 'created', label: 'col.created', w: '170px', fmt: (r) => fmtLogTime(r.created_at || r.CreatedAt || '') },
-      { k: 'duration', label: 'col.duration', w: '90px', fmt: (r) => r.duration ? (r.duration / 1e9).toFixed(1) + ' s' : (r.Duration || '') },
+      { k: 'created', label: 'col.created', w: '170px', min: 680, fmt: (r) => fmtLogTime(r.created_at || r.CreatedAt || '') },
+      { k: 'duration', label: 'col.duration', w: '90px', min: 760, fmt: (r) => r.duration ? (r.duration / 1e9).toFixed(1) + ' s' : (r.Duration || '') },
     ] : ui.sub === 'cache' ? [
-      { k: 'id', label: 'col.id', w: '200px', mono: true, fmt: (r) => r.id },
+      { k: 'id', label: 'col.id', w: '200px', mono: true, min: 900, fmt: (r) => r.id },
       { k: 'desc', label: 'col.description', fmt: (r) => r.description },
       { k: 'size', label: 'col.size', w: '90px', fmt: (r) => r.size },
-      { k: 'lastUsed', label: 'col.lastUsed', w: '140px', fmt: (r) => r.lastUsed },
+      { k: 'lastUsed', label: 'col.lastUsed', w: '140px', min: 700, fmt: (r) => r.lastUsed },
     ] : [
       { k: 'name', label: 'col.name', w: '24%', mono: true, fmt: (r) => r.name + (r.current ? ' *' : '') },
-      { k: 'driver', label: 'col.driver', w: '150px', fmt: (r) => r.driver },
+      { k: 'driver', label: 'col.driver', w: '150px', min: 800, fmt: (r) => r.driver },
       { k: 'status', label: 'col.state', w: '110px', fmt: (r) => r.status },
       { k: 'platforms', label: 'col.platforms', mono: true, fmt: (r) => r.platforms },
     ]),
@@ -248,7 +248,7 @@ const VIEWS = {
     cols: [
       { k: 'name', label: 'col.name', mono: true, fmt: (r) => r.Name },
       { k: 'driver', label: 'col.driver', w: '110px', fmt: (r) => r.Driver },
-      { k: 'scope', label: 'col.scope', w: '90px', fmt: (r) => r.Scope },
+      { k: 'scope', label: 'col.scope', w: '90px', min: 700, fmt: (r) => r.Scope },
       { k: 'used', label: 'col.used', w: '120px', fmt: (r, ui) => ui.volumeUsedText(r) },
     ],
     actions: [
@@ -270,9 +270,9 @@ const VIEWS = {
     cols: [
       { k: 'name', label: 'col.name', mono: true, fmt: (r) => r.Name },
       { k: 'driver', label: 'col.driver', w: '110px', fmt: (r) => r.Driver },
-      { k: 'scope', label: 'col.scope', w: '90px', fmt: (r) => r.Scope },
-      { k: 'internal', label: 'col.internal', w: '90px', fmt: (r, ui) => (r.Internal === 'true' ? ui.t('misc.yes') : '') },
-      { k: 'id', label: 'col.id', w: '130px', mono: true, fmt: (r) => r.ID.slice(0, 12) },
+      { k: 'scope', label: 'col.scope', w: '90px', min: 680, fmt: (r) => r.Scope },
+      { k: 'internal', label: 'col.internal', w: '90px', min: 760, fmt: (r, ui) => (r.Internal === 'true' ? ui.t('misc.yes') : '') },
+      { k: 'id', label: 'col.id', w: '130px', mono: true, min: 860, fmt: (r) => r.ID.slice(0, 12) },
     ],
     actions: [
       { id: 'create', label: 'act.networkCreate', icon: 'plus', form: 'networkCreate', primary: true },
@@ -295,10 +295,10 @@ const VIEWS = {
     group: (r) => (r.stack ? 'stack:' + r.stack : ''),
     cols: [
       { k: 'name', label: 'col.name', w: '22%', mono: true, fmt: (r) => r.Name },
-      { k: 'mode', label: 'col.mode', w: '100px', fmt: (r) => r.Mode },
+      { k: 'mode', label: 'col.mode', w: '100px', min: 700, fmt: (r) => r.Mode },
       { k: 'replicas', label: 'col.replicas', w: '90px', html: (r) => `<span class="pill ${r.rep && r.rep.running >= r.rep.desired ? 'ok' : 'warn'}">${escapeHTML(r.Replicas)}</span>` },
       { k: 'image', label: 'col.image', mono: true, fmt: (r) => r.Image.replace(/@sha256:.*/, '') },
-      { k: 'ports', label: 'col.ports', w: '15%', mono: true, fmt: (r) => r.Ports || '—' },
+      { k: 'ports', label: 'col.ports', w: '15%', mono: true, min: 820, fmt: (r) => r.Ports || '—' },
     ],
     actions: [{ id: 'create', label: 'act.serviceCreate', icon: 'plus', form: 'serviceCreate', primary: true }],
     rowActions: [
@@ -340,9 +340,9 @@ const VIEWS = {
       { k: 'host', label: 'col.hostname', w: '22%', mono: true, fmt: (r) => r.Hostname + (r.Self ? ' *' : '') },
       { k: 'status', label: 'col.state', w: '90px', fmt: (r) => r.Status },
       { k: 'avail', label: 'col.availability', w: '110px', fmt: (r) => r.Availability },
-      { k: 'manager', label: 'col.managerStatus', w: '130px', fmt: (r) => r.ManagerStatus || '—' },
-      { k: 'engine', label: 'col.engine', w: '110px', fmt: (r) => r.EngineVersion },
-      { k: 'id', label: 'col.id', mono: true, fmt: (r) => r.ID },
+      { k: 'manager', label: 'col.managerStatus', w: '130px', min: 860, fmt: (r) => r.ManagerStatus || '—' },
+      { k: 'engine', label: 'col.engine', w: '110px', min: 760, fmt: (r) => r.EngineVersion },
+      { k: 'id', label: 'col.id', mono: true, min: 960, fmt: (r) => r.ID },
     ],
     actions: [],
     rowActions: [
@@ -364,8 +364,8 @@ const VIEWS = {
     cols: [
       { k: 'name', label: 'col.name', mono: true, fmt: (r) => r.Name },
       { k: 'created', label: 'col.created', w: '160px', fmt: (r) => r.CreatedAt },
-      { k: 'updated', label: 'col.updated', w: '160px', fmt: (r) => r.UpdatedAt },
-      { k: 'id', label: 'col.id', w: '220px', mono: true, fmt: (r) => r.ID },
+      { k: 'updated', label: 'col.updated', w: '160px', min: 760, fmt: (r) => r.UpdatedAt },
+      { k: 'id', label: 'col.id', w: '220px', mono: true, min: 960, fmt: (r) => r.ID },
     ],
     actions: [{ id: 'create', label: 'act.create', icon: 'plus', form: 'secretCreate', primary: true, ctx: (rs, ui) => ({ kind: ui.sub }) }],
     rowActions: [{ id: 'rm', label: 'act.rm', icon: 'trash', confirm: true, danger: true, bulk: true, args: (rs, ui) => [ui.sub, 'rm', ...rs.map((r) => r.Name)] }],
