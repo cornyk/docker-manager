@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### 0.1.0
+## 0.1.0 - 2026-12-28
 
 - First version: containers, Compose, images, builds (buildx, bake, imagetools,
   manifests), volumes, networks, Swarm (services, stacks, nodes, secrets, configs),
