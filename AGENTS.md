@@ -79,6 +79,10 @@ user `deploy` with passwordless sudo and not in the docker group, user `nosudo`)
   line. Buttons there must not shrink (`flex: none`), or they get squeezed instead
   of overflowing; content running into the padding does not show in `scrollWidth`,
   so it compares the children's edges.
+- A command killed by a signal, or whose SSH session closed without an exit status,
+  ends with code -1: `friendly` turns the signal into `cmd.signal`, so that the
+  UI and the test logs say why. Integration test failures print the end event's
+  `error` too (`procEnd`).
 - Columns without a width share what is left: give secondary columns a `min` (list
   width) so that the main column keeps room down to the 560 px list; a test checks
   every page and sub-page at several widths.

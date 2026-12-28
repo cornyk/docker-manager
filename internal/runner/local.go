@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -98,7 +99,7 @@ func exitError(err error) error {
 		if code := ee.ExitCode(); code >= 0 {
 			return &ExitError{Code: code}
 		}
-		return &ExitError{Code: -1, Signal: ee.String()}
+		return &ExitError{Code: -1, Signal: strings.TrimPrefix(ee.String(), "signal: ")}
 	}
 	return err
 }

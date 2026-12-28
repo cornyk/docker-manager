@@ -148,6 +148,7 @@ var messages = map[string]msg{
 	"cmd.empty":   {ZhCN: "没有要执行的命令", ZhTW: "沒有要執行的指令", En: "No command to run"},
 	"cmd.timeout": {ZhCN: "命令执行超时，已停止", ZhTW: "指令執行逾時，已停止", En: "The command timed out and was stopped"},
 	"cmd.stopped": {ZhCN: "命令已停止", ZhTW: "指令已停止", En: "The command was stopped"},
+	"cmd.signal":  {ZhCN: "命令没有正常结束（信号 %s）：进程被终止，或连接中断", ZhTW: "指令沒有正常結束（訊號 %s）：程序被終止，或連線中斷", En: "The command did not end normally (signal %s): the process was killed, or the connection broke"},
 
 	// Hints for known docker errors
 	"hint.sudopw":     {ZhCN: "sudo 需要密码。本工具用 sudo -n 执行 docker，需要配置免密 sudo（例如 /etc/sudoers.d/ 中加入 “用户名 ALL=(ALL) NOPASSWD: ALL”），或在连接设置中关闭“使用 sudo”", ZhTW: "sudo 需要密碼。本工具用 sudo -n 執行 docker，需要設定免密碼 sudo（例如在 /etc/sudoers.d/ 中加入「使用者 ALL=(ALL) NOPASSWD: ALL」），或在連線設定中關閉「使用 sudo」", En: "sudo asks for a password. The app runs docker with sudo -n and needs passwordless sudo (e.g. \"user ALL=(ALL) NOPASSWD: ALL\" in /etc/sudoers.d/), or turn off \"Use sudo\" in the connection"},

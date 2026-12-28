@@ -92,6 +92,9 @@ func (d *desktop) procEnd(t *testing.T, id string, timeout time.Duration) (out, 
 			}
 			if m["end"] == true {
 				ended, c = true, m["code"].(int)
+				if s, _ := m["error"].(string); s != "" { // why it did not end normally
+					e.WriteString(s)
+				}
 			}
 		}
 		d.mu.Unlock()

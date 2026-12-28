@@ -448,6 +448,9 @@ func (a *App) start(s *server, args []string, o StartOpts, in io.Reader, total i
 		switch {
 		case errors.As(werr, &ee):
 			code = ee.Code
+			if code < 0 { // killed, or the connection broke: say so
+				msg = friendly(ctx, werr).Error()
+			}
 		case werr != nil:
 			code, msg = -1, friendly(ctx, werr).Error()
 		}

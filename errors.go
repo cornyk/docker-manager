@@ -139,6 +139,10 @@ func friendly(ctx context.Context, err error) error {
 	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		return tr(err, "cmd.stopped")
 	}
+	var ee *runner.ExitError
+	if errors.As(err, &ee) && ee.Signal != "" {
+		return tr(err, "cmd.signal", ee.Signal)
+	}
 	return err
 }
 

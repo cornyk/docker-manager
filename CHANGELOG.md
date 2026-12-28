@@ -24,6 +24,8 @@
   server's Docker, Compose and Buildx have them (checked against `--help` of every
   tested version).
 - Simplified Chinese, Traditional Chinese and English; light and dark themes.
+- A command that does not end normally (killed by a signal, or cut off with its
+  connection) says so, instead of only failing with exit code -1.
 - The connection list and the page list can be dragged wider or narrower; the widths
   are kept, a double-click on the border restores the default, and the list always
   keeps room (a narrower window takes the extra width back). Toolbar buttons show

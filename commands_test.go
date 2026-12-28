@@ -35,6 +35,7 @@ case "$1" in
   fail) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;;
   sudo-pw) echo "sudo: a password is required" >&2; exit 1 ;;
   slow) echo started; sleep 30 ;;
+  selfkill) kill -9 $$ ;;
   chunks) printf 'a'; sleep 0.2; printf '中'; sleep 0.2; echo 'b' ;;
   tarfile) cd "$2" && tar -cf - "$3" ;;
   version) echo '{"Client":{"Version":"29.1.0"},"Server":{"Version":"29.1.0","ApiVersion":"1.52","Os":"linux","Arch":"amd64"}}' ;;
@@ -145,6 +146,15 @@ func TestStartStreams(t *testing.T) {
 	a.Stop(id)
 	if _, _, code := waitEnd(t, d, id); code == 0 {
 		t.Fatal("a stopped command must not look successful")
+	}
+	// A command killed by a signal (or cut off with its connection) says so,
+	// not just "exit -1".
+	id, _ = a.Start("here", []string{"selfkill"}, StartOpts{})
+	if _, errOut, code := waitEnd(t, d, id); code != -1 || !strings.Contains(errOut, "did not end normally (signal killed)") {
+		t.Fatalf("killed: %d %q", code, errOut)
+	}
+	if r, _ := a.Run("here", []string{"selfkill"}, RunOpts{}); r == nil || r.Code != -1 || !strings.Contains(r.Stderr, "(signal killed)") {
+		t.Fatalf("killed quick command: %+v", r)
 	}
 	// Text and files on standard input; output into a file.
 	id, _ = a.Start("here", []string{"cat-stdin"}, StartOpts{InText: "hello"})
