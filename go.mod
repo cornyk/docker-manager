@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/UserExistsError/conpty v0.1.4
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/moby/patternmatcher v0.6.1
 	github.com/wailsapp/wails/v2 v2.17.4
 	go.yaml.in/yaml/v3 v3.0.6
